@@ -31,8 +31,9 @@
   .tile .spin { position: absolute; top: 4px; right: 4px }
   .sortable-ghost { opacity: .35 } .sortable-drag { opacity: .95 }
   #sep { height: 1px; background: var(--glass-2); margin: 2px 4px }
-  #list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; min-height: 40px }
-  #list::-webkit-scrollbar { width: 0 }
+  #side > * { flex-shrink: 0 } /* only the scroll area gives way when the links outgrow the window */
+  #scroll { flex: 1 1 0; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px } #scroll::-webkit-scrollbar { width: 0 }
+  #list { flex: 1 0 auto; display: flex; flex-direction: column; gap: 2px; min-height: 40px }
   .tab { display: flex; align-items: center; gap: 8px; padding: 0 8px; border-radius: var(--r-md); cursor: pointer; height: 34px }
   .tab.on { background: var(--glass-2); font-weight: 600 } .tab.split { box-shadow: inset 3px 0 0 var(--on-dim) }
   .tab .t { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
@@ -48,6 +49,7 @@
   #empty { text-align: center; opacity: .75; padding: 14px 8px; font-size: var(--fs-sm) }
   .card { display: flex; align-items: center; gap: 8px; background: var(--shade-0); border-radius: var(--r-md); padding: 8px 10px; font-size: var(--fs-sm); cursor: pointer }
   .card .mt { flex: 1; min-width: 0; display: flex; flex-direction: column } .card b, .card small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap } .card small { opacity: .7 }
+  #mis { display: flex; flex-direction: column; gap: 4px } #mis .card.need .ph { color: var(--warn) } #mis .card.on { background: var(--shade-1) } /* missions (lib/mission.js) */
   .card button { padding: 3px 5px; color: var(--on-color) } .bar { height: 3px; background: var(--glass-2); border-radius: var(--r-xs); margin-top: 4px } .bar i { display: block; height: 100%; background: var(--on-color); border-radius: var(--r-xs); transition: width .25s }
   #git .rows { display: flex; flex-direction: column; gap: 2px; margin-top: 4px } #git .gi { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--r-md); font-size: var(--fs-sm); cursor: pointer } #git .gi:hover, #git .gi:focus-visible { background: var(--glass-1) }
   #git .gi .mt { flex: 1; min-width: 0; display: flex; flex-direction: column } #git .gi b, #git .gi small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: normal } #git .gi small { opacity: .7 } #git .gi .ic { flex: none; opacity: .8 } #git .gi.more { cursor: default; opacity: .7; font-size: var(--fs-xs) } #git .gi.more:hover { background: none }
@@ -63,11 +65,11 @@
   <div id="nav"style="padding-top:var(--top,0)"><button id="b" title="Back"></button><button id="f" title="Forward"></button><button id="r" title="Reload"></button><button id="zoom" title="Reset zoom" hidden></button><span class="sp"></span><button id="sp" title="Split view"></button><button id="col" title="Collapse sidebar"></button></div>
   <div id="pill"></div>
   <div id="pwbar"></div>  <div id="pins" data-zone="fav"></div>
-  <div id="pinned" data-zone="pinned"></div><div id="folders"></div><div id="sep"></div>
+  <div id="scroll"><div id="pinned" data-zone="pinned"></div><div id="folders"></div><div id="sep"></div>
   <div id="newrow"><button id="newbtn"><span id="plus"></span> New tab <small style="opacity:.6">Ctrl+T</small></button><button id="nf" title="New folder"></button></div>
-  <div id="list" data-zone="list"></div>
+  <div id="list" data-zone="list"></div></div>
   <browser-action-list id="exts" alignment="top right"></browser-action-list>
-  <div id="git"></div><div id="mini"></div><div id="dl"></div><div id="upd"></div><div id="undo"></div>
+  <div id="mis"></div><div id="git"></div><div id="mini"></div><div id="dl"></div><div id="upd"></div><div id="undo"></div>
   <div id="shield"></div>
   <div id="foot"></div>
 </div>
@@ -114,6 +116,7 @@ $('#side').addEventListener('wheel', e => {
   const to = state.space + Math.sign(swipe)
   if (Math.abs(swipe) > 60 && to >= 0 && to < state.spaces.length) { swipeLock = now + 600; swipe = 0; api.call('space', to) }
 }, { passive: true })
+$('#mis').onclick = e => { const c = e.target.closest('[data-mis]'); c && api.call('missionOpen', c.dataset.mis) }
 $('#git').onclick = e => {
   const b = e.target.closest('[data-g]')?.dataset.g, row = e.target.closest('.gi[data-url]')
   if (row) api.call('gitOpen', row.dataset.url); else if (b === 'refresh') api.call('gitRefresh'); else if (b === 'fix') api.call('openPanel', 'settings'); else if (!b && e.target.closest('.card')) { gitOpen = !gitOpen; render() }
@@ -192,6 +195,10 @@ function render() {
   $('#list').innerHTML = rest.map(t => row(t, s, n++, fresh)).join('') || (mine.length || s.tabs.some(t => t.fav) ? '' : '<div id="empty">No tabs in this space</div>')
   s.tabs.forEach(t => seen.add(t.id))
   const m = s.media && s.tabs.find(t => t.id === s.media.id)
+  const MIS = { run: ['target', 'Working'], needs: ['bell', 'Needs you'], paused: ['pause', 'Paused'], limit: ['history', 'At its limit'], stuck: ['circle-alert', 'Stuck'], error: ['circle-alert', 'Stopped on an error'], stopped: ['circle-x', 'Stopped'], done: ['circle-check', 'Done'] }
+  const hadMis = new Set([...$('#mis').querySelectorAll('[data-mis]')].map(e => e.dataset.mis))
+  $('#mis').innerHTML = s.spaces[s.space].private ? '' : (s.missions || []).slice(0, 4).map(m => { const [i, w] = MIS[m.status] || ['target', m.status], going = ['run', 'needs', 'paused'].includes(m.status)
+    return `<div data-mis="${esc(m.id)}" title="Open this mission">${card((m.status === 'needs' ? 'need ' : '') + (hadMis.has(m.id) ? 'still' : ''), i, m.title, w + (going ? ' · ' + m.min + ' min' : ''), '', going || m.status === 'limit' ? m.pct : null)}</div>` }).join('')
   $('#git').innerHTML = gitCard(s)
   const had = ['git', 'mini', 'upd', 'dl', 'undo'].map(k => !!$('#' + k).firstElementChild) // a card that is already there is updated, not shown again: no new entrance animation
   $('#mini').innerHTML = m && m.id !== s.active ? card('', 'music', m.title || m.url, host(m.url), `<button data-m="toggle" title="${s.media.playing ? 'Pause' : 'Play'}">${icon(s.media.playing ? 'pause' : 'play', 14)}</button><button data-m="mute" title="Mute">${icon(m.muted ? 'volume-x' : 'volume-2', 14)}</button><button data-m="go" title="Go to tab">${icon('external-link', 14)}</button>`) : ''

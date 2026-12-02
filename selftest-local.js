@@ -5,6 +5,7 @@ const until = async (fn, ms = 8000) => { for (let t = 0; t < ms; t += 100) { if 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
 const VIDEO = `<title>Video</title><video id=v width=320 height=180></video><canvas id=c width=320 height=180></canvas><script>const c=document.getElementById('c'),g=c.getContext('2d');setInterval(()=>{g.fillStyle='hsl('+(Date.now()/10%360)+',80%,50%)';g.fillRect(0,0,320,180)},30);const v=document.getElementById('v');v.srcObject=c.captureStream(30);v.play()</script>`
 const PAGES = {
+  '/headless': `<title>Headless</title><h1 id=h>Hello</h1><input id=who><button id=go onclick="h.textContent='Hi '+who.value">Go</button><button id=ask onclick="h.textContent='confirm='+confirm('Sure?')">Ask</button><p id=f></p><script>let n=0;(function d(){f.textContent=++n;requestAnimationFrame(d)})()</script>`,
   '/': '<title>Local home</title><h1>hello</h1><p>needle needle needle</p><a id=l href="/second">second</a>',
   '/second': '<title>Second page</title><p>second</p>',
   '/wide': '<title>Wide</title><body style="margin:0;min-width:1200px"><p>wide</p>',
@@ -1074,6 +1075,35 @@ module.exports = async (a, ok) => {
     for (let i = 0; i < 2; i++) { await js(panel(), "document.querySelector('[data-a=gitAsk]').click()"); await sleep(150); await js(panel(), "document.querySelector('[data-a=gitRemove]').click()"); await sleep(400) }
     ok('removed accounts take their items and the card away', await until(async () => await git('accounts.length') === 0 && await git('items.length') === 0 && await card() === ''), await card())
     S.closePanel(); fake.close(); reset()
+  })
+
+  await section('headless: a browser with no window, for an AI assistant', async () => {
+    const hl = require('./lib/headless'), { execFileSync } = require('child_process'), { Client } = require('@modelcontextprotocol/sdk/client/index.js'), { StreamableHTTPClientTransport } = require('@modelcontextprotocol/sdk/client/streamableHttp.js')
+    process.env.HELIARC_HEADLESS_DATA = fs.mkdtempSync(path.join(require('os').tmpdir(), 'heliarc-headless-')); process.env.HELIARC_HEADLESS_PORT = '47839' // its own profile and port: never the tester's real one
+    const cli = cmd => { try { return { code: 0, out: execFileSync(process.execPath, [...(require('electron').app.isPackaged ? [] : [__dirname]), '--headless', cmd], { encoding: 'utf8', timeout: 60000 }) } } catch (e) { return { code: e.status, out: String(e.stdout) } } }
+    ok('the command says it is not running', cli('status').code === 3)
+    const started = cli('start'); ok('the command starts it and gives the Claude Code command', started.code === 0 && /started: http:\/\/127\.0\.0\.1:47839\/mcp/.test(started.out) && started.out.includes('claude mcp add'), started.out)
+    const st = await hl.info(); ok('it runs in its own profile, apart from this one', st.running && st.port === 47839 && fs.existsSync(path.join(process.env.HELIARC_HEADLESS_DATA, 'headless.json')))
+    ok('a second start finds it already running', /already running/.test(cli('start').out))
+    const c = new Client({ name: 'selftest', version: '1' }); await c.connect(new StreamableHTTPClientTransport(new URL(st.url), { requestInit: { headers: { Authorization: 'Bearer ' + hl.token() } } }))
+    const call = async (name, args = {}) => { const r = await c.callTool({ name, arguments: args }); return { err: !!r.isError, text: r.content[0].text ?? '', img: r.content[0].type === 'image' && r.content[0].data.length } }
+    ok('the Private space is not reachable', !(await call('list_spaces')).text.includes('Private'))
+    const t = JSON.parse((await call('open_tab', { url: base + '/headless' })).text)
+    await call('type', { selector: '#who', value: 'Ada' }); await call('click', { selector: '#go' })
+    const page = async code => JSON.parse((await call('evaluate_script', { code, tab: t.id })).text).result
+    ok('the assistant types and clicks in a page nobody sees', await page('h.textContent') === 'Hi Ada', await page('h.textContent'))
+    ok('the page keeps drawing (animation frames run)', await page('+f.textContent') > 5, await page('f.textContent'))
+    ok('a screenshot comes back', (await call('screenshot')).img > 2000)
+    await call('click', { selector: '#ask' })
+    ok('confirm() answers no at once instead of freezing the page', await page('h.textContent') === 'confirm=false')
+    const notice = async () => JSON.parse((await call('list_tabs')).text).find(x => x.id === t.id)?.notice || ''
+    ok('and the assistant is told', (await notice()).includes('the page opened confirm("Sure?"), answered "no"'), await notice())
+    await page('new Promise(r => navigator.geolocation.getCurrentPosition(r, r))')
+    ok('a site asking for the location is refused, and the assistant is told', (await notice()).includes('refused this: 127.0.0.1 wants to use your location'), await notice())
+    await c.close()
+    const stopped = cli('stop'); ok('the command stops it', stopped.code === 0 && /stopped/.test(stopped.out) && !(await hl.info()).running, stopped.out)
+    ok('and it says so', cli('status').code === 3 && !fs.existsSync(path.join(process.env.HELIARC_HEADLESS_DATA, 'headless.json')))
+    delete process.env.HELIARC_HEADLESS_PORT
   })
 
   await section('security: the app\'s own screens are locked down', async () => {

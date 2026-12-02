@@ -1,6 +1,10 @@
 // Runs inside every web page (isolated world): detects logins to offer saving them, and fills saved logins / profile on focus.
 const { ipcRenderer, contextBridge } = require('electron')
 if (location.protocol === 'file:' && location.pathname.endsWith('/ui/system.html')) contextBridge.exposeInMainWorld('sys', { trust: () => ipcRenderer.invoke('sys:trust'), unblock: () => ipcRenderer.invoke('sys:unblock'), pause: () => ipcRenderer.invoke('sys:pause') }) // the invalid-certificate screen's "Continue anyway", the blocked-site screen's "Unblock" and "Pause 5 min"
+if (process.argv.includes('--heliarc-headless')) { // Heliarc headless: nobody can answer alert / confirm / prompt, and the box would freeze the page. They answer "no" at once, and the assistant is told
+  contextBridge.executeInMainWorld({ func: () => { const tell = (kind, m, then) => dispatchEvent(new CustomEvent('heliarc-dialog', { detail: `the page opened ${kind}("${String(m ?? '').slice(0, 120)}"), ${then}` })); window.alert = m => { tell('alert', m, 'closed at once') }; window.confirm = m => { tell('confirm', m, 'answered "no"'); return false }; window.prompt = m => { tell('prompt', m, 'answered with nothing'); return null } } })
+  addEventListener('heliarc-dialog', e => ipcRenderer.send('headless:dialog', String(e.detail).slice(0, 200)))
+}
 // a link aimed at a named window (target=_new, target=foo) is an ordinary "new tab" link: it goes out as target=_blank, so a same-site one stays in this tab like the others
 // (window.open(url, name) is left alone: the page may need its link to that window)
 addEventListener('click', e => { const a = e.target.closest?.('a[target][href]'), t = a?.target; if (!t || /^_(blank|self|top|parent)$/i.test(t) || document.querySelector(`iframe[name="${CSS.escape(t)}"]`)) return; a.target = '_blank'; setTimeout(() => { a.target = t }) })

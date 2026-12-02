@@ -14,3 +14,4 @@ Only when the user asked to publish. Everything below happens in `E:\dev\re-heli
 3. **Check the blog builds**: `npm ci --prefix scripts/blog && node scripts/blog/build.mjs` must print the post count with no error.
 4. **Bump and tag**: `npm version x.y.z --no-git-tag-version`, commit `Release x.y.z: <short summary>` with a bullet list of the changes (package.json, package-lock.json and the post together), `git tag vx.y.z`, push main then the tag.
 5. **Watch**: `gh run watch` on the "Release vx.y.z" run (blog-post check, 3 builds, release) and the "Landing page" run (publishes the post). Report one line: version live, post URL `https://heliarc.weirdscience.dev/blog/<slug>/`.
+6. **LinkedIn**: once the post URL answers, run the `publish-linkedin` skill (French post in the user's voice, queued in the LinkedIn admin; it goes out only when the user clicks "Valider et publier").

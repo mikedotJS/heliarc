@@ -1,0 +1,10 @@
+{
+  "name": "heliarc-linkedin-admin",
+  "private": true,
+  "scripts": {
+    "start": "node admin.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2"
+  }
+}

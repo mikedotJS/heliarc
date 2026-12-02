@@ -48,14 +48,14 @@ const ago = at => { const m = Math.round((at - Date.now()) / 6e4); return Math.a
 const SECTIONS = [['downloads', 'Downloads', 'download'], ['media', 'Media', 'image'], ['archive', 'Archive', 'archive'], ['history', 'History', 'history'], ['passwords', 'Passwords', 'key-round'], ['extensions', 'Extensions', 'puzzle'], ['protections', 'Site protections', 'shield-check'], ['settings', 'Settings', 'settings']]
 const MEDIA = /^(image|video|audio)\//, MEDIAEXT = /\.(png|jpe?g|gif|webp|avif|svg|bmp|mp4|webm|mov|mkv|mp3|wav|ogg|m4a|flac)$/i
 const draft = { btrig: '', burl: '', extin: '', rhost: '', rspace: '0', bsite: '', akey: '', jkey: '', gprov: 'github', ghost: '', gtoken: '', gid: '' } // what is typed in the add forms survives a redraw
-let qt, shown = {}, state = null, section = 'downloads', q = '', data = null, status = 'ready', note = null, recordingFor = null, token = 0, installing = false, working = null, mcpData = null, asData = null, baitData = null, detected = [] // working: the import or update check in progress, its buttons wait for the answer
+let qt, shown = {}, state = null, section = 'downloads', q = '', data = null, status = 'ready', note = null, recordingFor = null, token = 0, installing = false, working = null, mcpData = null, hlData = null, asData = null, baitData = null, detected = [] // working: the import or update check in progress, its buttons wait for the answer
 const fileUrl = p => 'file:///' + p.replace(/\\/g, '/').replace(/^\//, '').split('/').map(encodeURIComponent).join('/').replace(/^([A-Za-z])%3A/, '$1:')
 
 async function load() { // sections that need data from the main process: loading -> ready | error
   if (!['history', 'passwords', 'settings', 'extensions'].includes(section)) { data = null; status = 'ready'; return render() }
   const mine = ++token; status = 'loading'; data = null; paint()
   try {
-    const r = section === 'history' ? await api.call('history', q) : section === 'passwords' ? await api.call('passwords') : section === 'extensions' ? await api.call('extensions') : (detected = await api.call('importDetect'), mcpData = await api.call('mcpInfo'), asData = await api.call('assistantInfo'), baitData = await api.call('baitInfo'), await api.call('profile'))
+    const r = section === 'history' ? await api.call('history', q) : section === 'passwords' ? await api.call('passwords') : section === 'extensions' ? await api.call('extensions') : (detected = await api.call('importDetect'), mcpData = await api.call('mcpInfo'), hlData = await api.call('headlessInfo'), asData = await api.call('assistantInfo'), baitData = await api.call('baitInfo'), await api.call('profile'))
     if (mine === token) { data = r; status = 'ready' }
   } catch (e) { if (mine === token) status = 'error' }
   if (mine === token) paint()
@@ -146,6 +146,15 @@ function mcpBlock(st) { // the server starts a moment after the switch: waiting,
     <div class="line"><input class="ds-field" readonly value="${esc(mcpCmd(m))}" style="flex:1" spellcheck="false" onfocus="this.select()"><button class="ds-btn sm" data-a="mcpCopy">Copy</button><button class="ds-btn sm" data-a="mcpNewToken">New token</button></div>
     <div class="msg ${note?.mcp ? 'ok' : ''}">${esc(note?.mcp || 'Other apps: address http://127.0.0.1:' + m.port + '/mcp, header Authorization: Bearer plus the token above. A new token cuts off every app that used the old one.')}</div>`
 }
+function headlessBlock() { // Heliarc headless: a second Heliarc with no window and its own profile, for an assistant to work in while the user keeps working
+  const h = hlData, busy = working === 'headless'
+  if (!h) return '<div class="load"><span class="spin" style="display:inline-block"></span></div>'
+  const what = busy ? (h.running ? 'Stopping…' : 'Starting…') : h.running ? `Running since ${new Date(h.since).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}, with no window. It closes itself after 30 minutes without a request` : 'Not running. An assistant browses in it while you keep working: no window, nothing takes your screen or keyboard, and its own profile, so it never sees your tabs or logins'
+  return `<div class="line"><label>Background browser for assistants<small>${esc(what)}</small></label><button class="ds-btn sm" data-a="${h.running ? 'hlStop' : 'hlStart'}" ${busy ? 'disabled' : ''}>${busy ? '<span class="spin" style="display:inline-block"></span>' : h.running ? 'Stop' : 'Start'}</button></div>
+    <div class="msg">Questions a site asks (camera, location, “Leave this page?”, an invalid certificate) are refused there, and the assistant is told why. In Claude Code, run:</div>
+    <div class="line"><input class="ds-field" readonly value="${esc(h.claude)}" style="flex:1" spellcheck="false" onfocus="this.select()"><button class="ds-btn sm" data-a="hlCopy">Copy</button></div>
+    <div class="msg ${note?.hl ? note.ok ? 'ok' : 'bad' : ''}">${esc(note?.hl || `From a terminal: ${h.cli} start, stop, status or token`)}</div>`
+}
 const GIT_NAMES = { github: 'GitHub', gitlab: 'GitLab' }, GIT_STATUS = { invalid: 'Token expired or revoked', forbidden: 'Missing permissions', offline: 'Offline', timeout: 'Too slow to answer' }
 let sure = null // the account whose removal is waiting for a yes
 function gitBlock(S) { // tokens are never shown again once saved; an account that failed offers to reconnect
@@ -228,6 +237,7 @@ function settings(S) {
   <section><h3>AI assistants</h3>
     ${toggle('mcp', 'Let an AI assistant control Heliarc', 'Claude, Cursor and other MCP apps can open tabs, read pages, click and type, and use DevTools (console, network, styles, storage, device mode, performance), on this computer only. Cookies are only read after you allow it, site by site. They never see the Private space')}
     ${mcpBlock(st)}
+    ${headlessBlock()}
     ${toggle('assistant', 'Ask Heliarc, in the command bar', 'Type a sentence (or start with ?) and Heliarc does it in your browser. Uses your own Claude API key, kept encrypted by your system. Your sentence and the pages it reads for that request are sent to Claude, nothing else')}
     ${assistantBlock(st)}</section>
   <section><h3>Experimental</h3>
@@ -320,6 +330,9 @@ const ACT = {
   baitSave: () => work('jkey', 'jkey', 'Checking…', async () => { const r = await api.call('baitSetKey', draft.jkey); if (r.error) return r; draft.jkey = ''; baitData = await api.call('baitInfo'); return { text: 'Key saved ✓' } }, 'Couldn’t check the key. Try again.'),
   baitRemove: async () => { await api.call('baitRemoveKey'); baitData = await api.call('baitInfo'); note = null; render() },
   assistantRemove: async () => { await api.call('assistantRemoveKey'); asData = await api.call('assistantInfo'); note = null; render() },
+  hlStart: async () => { working = 'headless'; render(); try { const r = await api.call('headlessStart'); note = r.error ? { hl: r.error } : null; if (!r.error) hlData = r } finally { working = null; render() } },
+  hlStop: async () => { working = 'headless'; render(); try { const r = await api.call('headlessStop'); note = r.error ? { hl: r.error } : null; if (!r.error) hlData = r } finally { working = null; render() } },
+  hlCopy: async () => { await navigator.clipboard.writeText(hlData.claude); const mine = note = { hl: 'Copied ✓', ok: true }; render(); setTimeout(() => { if (note === mine) { note = null; section === 'settings' && paint() } }, 2500) },
   mcpCopy: async () => { await navigator.clipboard.writeText(mcpCmd(mcpData)); const mine = note = { mcp: 'Copied ✓' }; render(); setTimeout(() => { if (note === mine) { note = null; section === 'settings' && paint() } }, 2500) },
   mcpNewToken: async () => { await api.call('mcpNewToken'); mcpData = await api.call('mcpInfo'); const mine = note = { mcp: 'New token ready: copy the command again.' }; render(); setTimeout(() => { if (note === mine) { note = null; section === 'settings' && paint() } }, 4000) },
   record: el => recordingFor === el.dataset.action ? stopRec() : startRec(el.dataset.action),

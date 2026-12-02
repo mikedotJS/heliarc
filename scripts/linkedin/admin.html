@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Posts LinkedIn · Heliarc</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg: #f6f5f2; --card: #fff; --ink: #1d1d1b; --mute: #6b6a66; --line: #e4e2dc; --accent: #0a66c2; --ok: #1f7a46; --bad: #b3261e; --r: 10px }
+  @media (prefers-color-scheme: dark) { :root { --bg: #161615; --card: #201f1d; --ink: #ecebe7; --mute: #9a9892; --line: #34332f; --accent: #4c9be8; --ok: #5cc28a; --bad: #f08a80 } }
+  * { box-sizing: border-box }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif }
+  main { max-width: 1080px; margin: 0 auto; padding: 32px 24px 64px }
+  header { display: flex; align-items: baseline; gap: 12px; margin-bottom: 28px }
+  h1 { font-size: 20px; font-weight: 600; margin: 0 }
+  h2 { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--mute); margin: 32px 0 12px }
+  .tag { font-size: 12px; padding: 2px 8px; border-radius: 99px; background: var(--line); color: var(--mute) }
+  .tag.dry { background: #f3e3b5; color: #6b4e00 }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--r); padding: 20px; margin-bottom: 16px }
+  .meta { display: flex; gap: 12px; align-items: baseline; color: var(--mute); font-size: 13px; margin-bottom: 12px }
+  .meta strong { color: var(--ink); font-size: 15px }
+  .meta a { color: var(--accent) }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px }
+  @media (max-width: 820px) { .grid { grid-template-columns: 1fr } }
+  label { display: block; font-size: 12px; color: var(--mute); margin-bottom: 6px }
+  textarea { width: 100%; min-height: 340px; resize: vertical; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); font: 14px/1.55 inherit; font-family: inherit }
+  textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px }
+  .preview { border: 1px solid var(--line); border-radius: 8px; padding: 12px; white-space: pre-wrap; word-wrap: break-word; min-height: 340px; font-size: 14px }
+  .preview .fold { color: var(--mute) }
+  .preview .more { color: var(--accent); font-weight: 600 }
+  .shot { display: block; width: 100%; margin-top: 10px; border-radius: 6px; border: 1px solid var(--line) }
+  .imgbar { display: flex; gap: 8px; align-items: center; margin-top: 8px; font-size: 13px; color: var(--mute) }
+  .imgbar .err { color: var(--bad) }
+  .imgbar input { display: none }
+  .count { font-size: 12px; color: var(--mute); margin-top: 6px; display: flex; justify-content: space-between }
+  .count .over { color: var(--bad) }
+  .actions { display: flex; gap: 8px; align-items: center; justify-content: flex-end; margin-top: 16px }
+  .status { margin-right: auto; font-size: 13px; color: var(--mute) }
+  .status.err { color: var(--bad) }
+  button { font: inherit; font-weight: 500; border-radius: 8px; padding: 8px 16px; border: 1px solid var(--line); background: var(--card); color: var(--ink); cursor: pointer }
+  button:hover:not(:disabled) { border-color: var(--mute) }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff }
+  button:disabled { opacity: .5; cursor: default }
+  .spin { display: inline-block; width: 12px; height: 12px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: s .8s linear infinite; vertical-align: -2px; margin-right: 6px }
+  @keyframes s { to { transform: rotate(360deg) } }
+  .error-box { border-left: 3px solid var(--bad); padding: 8px 12px; background: color-mix(in srgb, var(--bad) 8%, transparent); border-radius: 4px; margin-bottom: 12px; font-size: 13px }
+  .empty { color: var(--mute); padding: 20px; text-align: center; border: 1px dashed var(--line); border-radius: var(--r) }
+  table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); border-radius: var(--r); overflow: hidden }
+  td, th { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--line); vertical-align: top; font-size: 13px }
+  th { color: var(--mute); font-weight: 500 }
+  tr:last-child td { border-bottom: 0 }
+  td.first { max-width: 520px; color: var(--ink) }
+  td a { color: var(--accent) }
+  details summary { cursor: pointer; color: var(--mute); margin: 32px 0 12px; font-size: 13px }
+</style>
+</head>
+<body>
+<main>
+  <header><h1>Posts LinkedIn</h1><span class="tag">Heliarc</span><span id="dry"></span></header>
+  <div id="app"><p class="empty"><span class="spin"></span>Chargement…</p></div>
+</main>
+<script>
+const FOLD = 210, MAX = 3000, app = document.getElementById('app')
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
+const date = iso => iso ? new Date(iso).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' }) : ''
+const api = async (url, body) => {
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), body?.long ? 150000 : 15000)
+  try {
+    const r = await fetch(url, { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body), signal: ctl.signal })
+    const data = await r.json(); if (!r.ok) throw new Error(data.error || r.status); return data
+  } catch (e) { throw new Error(e.name === 'AbortError' ? 'Pas de réponse du serveur' : e.message) } finally { clearTimeout(t) }
+}
+const preview = text => {
+  // LinkedIn cuts after ~210 characters or 3 lines, whichever comes first
+  const lines = text.split('\n'); let cut = Math.min(text.length, FOLD)
+  if (lines.length > 3) cut = Math.min(cut, lines.slice(0, 3).join('\n').length)
+  return text.length <= cut ? esc(text) : `${esc(text.slice(0, cut))}<span class="more">… plus</span><span class="fold">${esc(text.slice(cut))}</span>`
+}
+
+let state = { posts: [], dry: false }, busy = {}, imgBusy = {}, imgErr = {}
+async function load () {
+  try { state = await api('/api/posts'); render() }
+  catch (e) { app.innerHTML = `<div class="error-box">Impossible de lire les posts : ${esc(e.message)}</div><button onclick="load()">Réessayer</button>` }
+}
+
+function render () {
+  document.getElementById('dry').innerHTML = state.dry ? '<span class="tag dry">Mode test : rien n’est publié</span>' : ''
+  const by = s => state.posts.filter(p => s.includes(p.status))
+  const pending = by(['draft', 'publishing']), sent = by(['published']).sort((a, b) => b.publishedAt.localeCompare(a.publishedAt)), rejected = by(['rejected'])
+  app.innerHTML = `
+    <h2>À valider (${pending.length})</h2>
+    ${pending.length ? pending.map(card).join('') : '<p class="empty">Aucun post en attente. Il en arrivera un ici à la prochaine version publiée.</p>'}
+    <h2>Envoyés (${sent.length})</h2>
+    ${sent.length ? `<table><tr><th>Date</th><th>Version</th><th>Début du post</th><th></th></tr>${sent.map(p => `
+      <tr><td>${date(p.publishedAt)}</td><td>${esc(p.version || '')}</td><td class="first">${esc(p.text.split('\n')[0])}${p.dry ? ' <span class="tag dry">test</span>' : ''}</td><td>${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">Voir</a>` : ''}</td></tr>`).join('')}</table>`
+      : '<p class="empty">Rien d’envoyé pour l’instant.</p>'}
+    ${rejected.length ? `<details><summary>Rejetés (${rejected.length})</summary><table>${rejected.map(p => `
+      <tr><td>${date(p.rejectedAt)}</td><td>${esc(p.version || '')}</td><td class="first">${esc(p.text.split('\n')[0])}</td><td><button data-act="restore" data-id="${p.id}">Remettre à valider</button></td></tr>`).join('')}</table></details>` : ''}`
+}
+
+function card (p) {
+  const working = p.status === 'publishing' || busy[p.id]
+  return `<section class="card" data-id="${p.id}">
+    <div class="meta"><strong>${esc(p.title || 'Post')}</strong>${p.version ? `<span>v${esc(p.version)}</span>` : ''}<span>préparé le ${date(p.createdAt)}</span>${p.blog ? `<a href="${esc(p.blog)}" target="_blank" rel="noopener">article du blog</a>` : ''}</div>
+    ${p.error ? `<div class="error-box">La publication a échoué : ${esc(p.error)}. Le post n’est pas parti, tu peux réessayer.</div>` : ''}
+    <div class="grid">
+      <div><label for="t-${p.id}">Texte</label><textarea id="t-${p.id}" ${working ? 'disabled' : ''}>${esc(p.text)}</textarea>
+        <div class="count"><span class="saved"></span><span class="n"></span></div></div>
+      <div><label>Aperçu dans le fil (gris = caché derrière « … plus »)</label><div class="preview">${preview(p.text)}</div>
+        ${p.image ? `<img class="shot" src="/${esc(p.image)}" alt="Image du post">` : ''}
+        <div class="imgbar">${imgBusy[p.id] ? '<span><span class="spin"></span>Préparation de l’image…</span>' : `
+          <label><input type="file" accept="image/png,image/jpeg,image/webp" data-img="${p.id}" ${working ? 'disabled' : ''}><button type="button" data-pick="${p.id}" ${working ? 'disabled' : ''}>${p.image ? 'Changer l’image' : 'Ajouter une image'}</button></label>
+          ${p.image ? `<button data-act="noimage" data-id="${p.id}" ${working ? 'disabled' : ''}>Retirer</button>` : '<span>Une capture ou une courte vidéo aide le post</span>'}`}
+          ${imgErr[p.id] ? `<span class="err">${esc(imgErr[p.id])}</span>` : ''}</div></div>
+    </div>
+    <div class="actions"><span class="status">${working ? '<span class="spin"></span>Publication via Heliarc… (jusqu’à 2 min)' : ''}</span>
+      <button data-act="reject" data-id="${p.id}" ${working ? 'disabled' : ''}>Rejeter</button>
+      <button class="primary" data-act="publish" data-id="${p.id}" ${working ? 'disabled' : ''}>${state.dry ? 'Tester la publication' : 'Valider et publier'}</button></div>
+  </section>`
+}
+
+const count = (sec, text) => { const ta = sec.querySelector('textarea'); ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 2 + 'px'; const n = sec.querySelector('.n'); n.textContent = `${text.length} / ${MAX}`; n.className = 'n' + (text.length > MAX ? ' over' : ''); sec.querySelector('[data-act=publish]').disabled = !text.trim() || text.length > MAX || busy[sec.dataset.id] }
+app.addEventListener('input', e => { if (e.target.tagName !== 'TEXTAREA') return; const sec = e.target.closest('.card'); sec.querySelector('.preview').innerHTML = preview(e.target.value); sec.querySelector('.saved').textContent = ''; count(sec, e.target.value) })
+app.addEventListener('focusout', async e => {
+  if (e.target.tagName !== 'TEXTAREA') return
+  const sec = e.target.closest('.card'), id = sec.dataset.id, p = state.posts.find(x => x.id === id), s = sec.querySelector('.saved')
+  if (!p || p.text === e.target.value) return
+  s.textContent = 'Enregistrement…'
+  try { Object.assign(p, await api(`/api/posts/${id}/save`, { text: e.target.value })); s.textContent = 'Enregistré' }
+  catch (err) { s.textContent = 'Non enregistré : ' + err.message }
+})
+app.addEventListener('click', async e => {
+  const b = e.target.closest('button[data-act]'); if (!b) return
+  const { act, id } = b.dataset, p = state.posts.find(x => x.id === id), text = document.getElementById('t-' + id)?.value
+  if (act === 'publish' && !confirm(state.dry ? 'Tester la publication (le brouillon sera supprimé sur LinkedIn) ?' : 'Publier ce post sur ton LinkedIn maintenant ?')) return
+  if (act === 'reject' && !confirm('Rejeter ce post ?')) return
+  busy[id] = true; if (act === 'publish') { p.text = text; render() } else b.disabled = true
+  try { const r = await api(`/api/posts/${id}/${act}`, { text, long: act === 'publish' }); for (const k of Object.keys(p)) if (!(k in r)) delete p[k]; Object.assign(p, r) }
+  catch (err) { p.error = err.message }
+  delete busy[id]; render(); document.querySelectorAll('.card').forEach(sec => count(sec, sec.querySelector('textarea').value))
+})
+// an image: made small here (at most 2000 px wide, JPEG under 590 KB), then sent to the admin
+async function shrink (file) {
+  const img = await createImageBitmap(file), k = Math.min(1, 2000 / img.width), c = document.createElement('canvas')
+  c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height)
+  for (let q = .9; q >= .4; q -= .1) { const b = await new Promise(r => c.toBlob(r, 'image/jpeg', q)); if (b.size <= 590e3) return b }
+  throw new Error('trop lourde même réduite')
+}
+app.addEventListener('click', e => { const b = e.target.closest('[data-pick]'); if (b) { e.preventDefault(); document.querySelector(`input[data-img="${b.dataset.pick}"]`).click() } })
+app.addEventListener('change', async e => {
+  const id = e.target.dataset.img, file = e.target.files?.[0]; if (!id || !file) return
+  const p = state.posts.find(x => x.id === id), text = document.getElementById('t-' + id)?.value
+  if (p && text !== undefined) p.text = text
+  imgBusy[id] = true; delete imgErr[id]; render()
+  try {
+    const blob = await shrink(file), data = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.split(',')[1]); r.onerror = () => no(new Error('lecture impossible')); r.readAsDataURL(blob) })
+    Object.assign(p, await api(`/api/posts/${id}/image`, { data }))
+  } catch (err) { imgErr[id] = 'Image non ajoutée : ' + err.message }
+  delete imgBusy[id]; render(); document.querySelectorAll('.card').forEach(sec => count(sec, sec.querySelector('textarea').value))
+})
+load().then(() => document.querySelectorAll('.card').forEach(sec => count(sec, sec.querySelector('textarea').value)))
+</script>
+</body>
+</html>

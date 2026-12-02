@@ -1,0 +1,185 @@
+<!doctype html><html class="ds-auto"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="script-src file: 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'"><link rel="stylesheet" href="common.css"><script src="icons.js"></script><script src="steps.js"></script><script src="../node_modules/marked/lib/marked.umd.js"></script><script src="../node_modules/dompurify/dist/purify.min.js"></script>
+<style>
+  /* Missions: a long task the assistant carries out on its own (lib/mission.js). This panel sits right of the page: start one, follow it, answer it, read its report */
+  @keyframes rise { from { opacity: 0; transform: translateY(6px) } }
+  html, body { height: 100%; overflow: hidden; background: transparent }
+  #mp { height: 100%; background: var(--panel); border-radius: var(--r-view); display: flex; flex-direction: column; font-size: var(--fs-md); color: var(--fg); overflow: hidden }
+  .mh { padding: var(--space-4); display: flex; flex-direction: column; gap: var(--space-2); border-bottom: 1px solid var(--line) }
+  .top { display: flex; align-items: center; gap: var(--space-2) } .top b { flex: 1; min-width: 0; font-size: var(--fs-lg); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap } .top > .ic { color: var(--acc); flex: none }
+  .meta { display: flex; flex-wrap: wrap; gap: var(--space-2) }
+  .pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: var(--r-pill); background: var(--hover); color: var(--dim); font-size: var(--fs-sm) }
+  .pill.acc { background: color-mix(in srgb, var(--acc) 18%, transparent); color: var(--acc) } .pill.warn { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn) } .pill.ok { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok) } .pill.bad { background: var(--err-bg); color: var(--err) }
+  .bar { height: 4px; border-radius: var(--r-xs); background: var(--hover); overflow: hidden } .bar span { display: block; height: 100%; background: var(--acc); transition: width var(--dur-ui) var(--ease-out) }
+  .mb { flex: 1; overflow: auto; padding: var(--space-4); display: flex; flex-direction: column; gap: var(--space-5) }
+  .mf { padding: var(--space-3) var(--space-4); border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: var(--space-2) }
+  .row { display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap } .row .sp { flex: 1 }
+  h5 { margin: 0 0 var(--space-2); display: flex; align-items: center; gap: var(--space-2); font-size: var(--fs-sm); color: var(--dim); font-weight: 600; text-transform: uppercase; letter-spacing: .05em } h5 em { font-style: normal; text-transform: none; letter-spacing: 0; font-weight: 400; margin-left: auto }
+  .plan { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 2px }
+  .plan li { display: grid; grid-template-columns: 20px 1fr; gap: var(--space-2); padding: 6px var(--space-2); border-radius: var(--r-md); animation: rise var(--dur-ui) var(--ease-out) }
+  .plan .st { display: grid; place-items: center; height: 20px; color: var(--dim) } .plan .done .st { color: var(--ok) } .plan .doing { background: var(--hover) } .plan .doing .st { color: var(--acc) } .plan .skipped .t { text-decoration: line-through }
+  .plan .todo .t, .plan .skipped .t { color: var(--dim) } .plan small, .crit small { display: block; color: var(--dim); font-size: var(--fs-sm); margin-top: 2px }
+  .crit { display: flex; flex-direction: column; gap: var(--space-2) } .crit div { display: flex; gap: var(--space-2); align-items: flex-start } .crit .ic { flex: none; margin-top: 2px; color: var(--dim) } .crit .ok .ic { color: var(--ok) } .crit .no .ic { color: var(--err) }
+  .notes { display: flex; flex-direction: column; gap: 6px; padding: var(--space-3); border-radius: var(--r-md); background: var(--bg); line-height: 1.45; overflow-wrap: anywhere } .notes p { margin: 0 } .notes b { font-weight: 600 }
+  .log { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-sm); color: var(--dim) }
+  .log li { display: grid; grid-template-columns: 40px 16px 1fr; gap: var(--space-2); align-items: start; animation: rise var(--dur-micro) var(--ease-out) } .log time { font-variant-numeric: tabular-nums; opacity: .7 } .log .ic { margin-top: 1px } .log span:last-child { overflow-wrap: anywhere }
+  .log .done .ic { color: var(--ok) } .log .fail .ic, .log .bad .ic { color: var(--err) } .log .fail span:last-child, .log .bad span:last-child { color: var(--fg) } .log .dec .ic, .log .you .ic { color: var(--acc) } .log .dec span:last-child, .log .you span:last-child { color: var(--fg) } .log .spin { width: 12px; height: 12px }
+  .card { padding: var(--space-3); border-radius: var(--r-md); background: var(--bg); display: flex; gap: var(--space-3); line-height: 1.45; animation: rise var(--dur-ui) var(--ease-out) } .card > .ic { flex: none; margin-top: 2px } .card > div { flex: 1; min-width: 0 } .card b { display: block } .card small { color: var(--dim); display: block; font-size: var(--fs-md); overflow-wrap: anywhere } .card .row { margin-top: var(--space-2) }
+  .card.warn { box-shadow: inset 3px 0 0 var(--warn) } .card.warn > .ic { color: var(--warn) } .card.info > .ic { color: var(--acc) } .card.ok > .ic { color: var(--ok) } .card.bad > .ic { color: var(--err) }
+  .opt { display: flex; gap: var(--space-3); align-items: flex-start; padding: var(--space-3) 0; border-bottom: 1px solid var(--line) } .opt:last-child { border: 0 } .opt > div { flex: 1 } .opt b { font-weight: 500; display: block } .opt small { color: var(--dim); display: block; line-height: 1.4; margin-top: 2px } .opt .ds-select { width: 120px }
+  .limits { margin: var(--space-2) 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; font-size: var(--fs-sm); color: var(--dim) } .limits li { display: flex; gap: 6px; align-items: center } .limits .ic { color: var(--ok); flex: none }
+  textarea.ds-field { width: 100%; min-height: 72px; resize: vertical; font: inherit; line-height: 1.45 } .ds-field { width: 100% }
+  .chips { display: flex; flex-direction: column; gap: 6px } .chip { display: flex; gap: var(--space-2); align-items: center; padding: 2px 2px 2px var(--space-2); border-radius: var(--r-md); background: var(--bg) } .chip > .ic { color: var(--dim); flex: none }
+  .chip input { flex: 1; min-width: 0; background: none; border: 0; color: inherit; font: inherit; padding: 6px 0; outline: none } .chip:focus-within { box-shadow: 0 0 0 2px var(--acc) }
+  .chip button, .icb { color: var(--dim); display: grid; place-items: center; padding: 4px; border-radius: var(--r-sm); flex: none } .chip button:hover, .icb:hover { background: var(--hover); color: var(--fg) }
+  .addc { color: var(--acc); font-size: var(--fs-sm); align-self: flex-start; padding: 2px 0 } .addc:disabled { opacity: .5 }
+  .skel { height: 32px; border-radius: var(--r-md); background: var(--hover); animation: pulse 1.2s ease-in-out infinite } @keyframes pulse { 50% { opacity: .5 } }
+  .hint { color: var(--dim); font-size: var(--fs-sm); display: flex; gap: 6px; align-items: center } kbd { font: inherit; padding: 0 5px; border-radius: var(--r-xs); background: var(--hover); color: var(--fg) }
+  .item { display: flex; gap: var(--space-3); align-items: center; padding: var(--space-3); border-radius: var(--r-md); background: var(--bg); cursor: pointer; text-align: left; width: 100% } .item:hover { background: var(--hover) } .item > div { flex: 1; min-width: 0 } .item b { display: block; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap } .item small { color: var(--dim) }
+  /* the report is markdown written by a model that read untrusted pages: parsed, then cleaned (md) */
+  .summary { line-height: 1.5; overflow-wrap: anywhere } .summary > :first-child { margin-top: 0 } .summary > :last-child { margin-bottom: 0 } .summary p, .summary ul, .summary ol, .summary table, .summary pre, .summary blockquote { margin: 0 0 var(--space-2) } .summary ul, .summary ol { padding-left: 1.4em }
+  .summary h1, .summary h2, .summary h3, .summary h4 { font-size: var(--fs-lg); font-weight: 600; margin: var(--space-3) 0 var(--space-1) } .summary a { color: var(--acc); text-decoration: underline; cursor: pointer }
+  #mp small code, .notes code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .9em } #mp small a, .notes a { color: var(--acc); text-decoration: underline; cursor: pointer }
+  .summary code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .9em; background: var(--bg); padding: 1px 5px; border-radius: var(--r-sm) } .summary table { border-collapse: collapse; display: block; overflow-x: auto } .summary th, .summary td { border: 1px solid var(--line); padding: var(--space-1) var(--space-2); text-align: left }
+</style>
+<main id="mp" aria-label="Mission" aria-live="polite"></main>
+<script>
+const $ = s => document.querySelector(s), esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
+const TAGS = 'p br strong em del code pre ul ol li blockquote a h1 h2 h3 h4 hr table thead tbody tr th td'.split(' ')
+const md = t => DOMPurify.sanitize(marked.parse(String(t ?? ''), { gfm: true, breaks: true, async: false }), { ALLOWED_TAGS: TAGS, ALLOWED_ATTR: ['href'], ALLOWED_URI_REGEXP: /^https?:/i })
+const mdi = t => DOMPurify.sanitize(marked.parseInline(String(t ?? ''), { gfm: true }), { ALLOWED_TAGS: ['strong', 'em', 'del', 'code', 'a', 'br'], ALLOWED_ATTR: ['href'], ALLOWED_URI_REGEXP: /^https?:/i }) // one line written by Claude (a note, a proof, a decision): bold, code and links, nothing else
+const ic = (n, s = 15) => icon(n, s), hhmm = t => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+const mins = ms => { const m = Math.round(ms / 60000); return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + String(m % 60).padStart(2, '0') : '') }
+const LIVE = ['run', 'needs'], STATUS = { run: ['acc', 'Working'], needs: ['warn', 'Needs you'], paused: ['', 'Paused'], limit: ['warn', 'At its limit'], stuck: ['warn', 'Stuck'], error: ['bad', 'Stopped on an error'], stopped: ['', 'Stopped'], done: ['ok', 'Done'] }
+let list = [], sel = null, busy = null, form = null, draft = '', showLog = false // busy: the button pressed, until the mission's status changes. form: the launch form being edited. draft: the instruction being typed
+const M = () => list.find(m => m.id === sel)
+const call = (a, ...x) => { busy = a; render(); return api.call(a, sel, ...x) }
+
+function launch(m) { // a new mission: what you want, how Claude will know it's done (editable), how far it may go
+  if (!form || form.id !== m.id) form = { id: m.id, goal: m.goal, conditions: null, opts: { ...m.opts } }
+  if (!form.conditions && !m.drafting && m.conditions.length) form.conditions = m.conditions.map(c => c.text)
+  const conds = m.drafting ? '<div class="skel"></div><div class="skel"></div><div class="skel"></div><div class="hint"><span class="spin"></span>Writing how it will know it’s done…</div>'
+    : m.error && !form.conditions ? `<div class="card bad">${ic('circle-alert', 16)}<div><b>${esc(m.error)}</b><div class="row"><button class="ds-btn sm" data-a="missionRedraft">Try again</button></div></div></div>`
+    : (form.conditions || []).map((c, i) => `<div class="chip">${ic('circle-dot', 14)}<input value="${esc(c)}" data-c="${i}" maxlength="200" aria-label="Condition ${i + 1}"><button data-rm="${i}" aria-label="Remove">${ic('x', 13)}</button></div>`).join('') + `<button class="addc" data-add ${(form.conditions || []).length >= 10 ? 'disabled' : ''}>+ Add a condition</button>`
+  const ok = !m.drafting && (form.conditions || []).some(c => c.trim()) && form.goal.trim()
+  return `<div class="mh"><div class="top">${ic('target', 18)}<b>New mission</b><button class="icb" data-a="missionClose" aria-label="Close" title="Close">${ic('x', 16)}</button></div><div class="hint">Heliarc works on it on its own, in your browser, until it’s done.</div></div>
+  <div class="mb">
+    <section><h5>What you want</h5><textarea class="ds-field" id="goal" maxlength="2000" aria-label="What you want">${esc(form.goal)}</textarea></section>
+    <section><h5>${ic('target', 13)}It’s done when<em>edit if it’s wrong</em></h5><div class="chips">${conds}</div>
+      ${m.drafting ? '' : `<div class="hint" style="margin-top:8px">${ic('sparkles', 13)}It won’t say “done” before each one is checked on the page.</div>`}</section>
+    <section><h5>How far it may go</h5>
+      <div class="opt">${ic('zap', 18)}<div><b>Always accept</b><small>Clicks, scripts and page changes run without asking you.</small><ul class="limits"><li>${ic('shield-check', 13)}Still never: pays, types a password, a card number or a code</li><li>${ic('shield-check', 13)}Still never: deletes your accounts or your data</li></ul></div><input type="checkbox" class="ds-switch" id="always" ${form.opts.always ? 'checked' : ''} aria-label="Always accept"></div>
+      <div class="opt">${ic('history', 18)}<div><b>Time limit</b><small>It stops and tells you where it is.</small></div><select class="ds-select" id="minutes">${[[30, '30 min'], [60, '1 hour'], [180, '3 hours'], [0, 'Until done']].map(([v, l]) => `<option value="${v}" ${+form.opts.minutes === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+      <div class="opt">${ic('wallet', 18)}<div><b>Spend limit</b><small>What Claude may cost for this mission, on your API key.</small></div><select class="ds-select" id="budget">${[1, 3, 10, 30].map(v => `<option value="${v}" ${+form.opts.budget === v ? 'selected' : ''}>$${v}</option>`).join('')}</select></div>
+    </section>
+  </div>
+  <div class="mf"><div class="row"><span class="hint sp">Claude Opus</span><button class="ds-btn" data-a="missionHide">Cancel</button><button class="ds-btn primary ${busy === 'missionStart' ? 'is-loading' : ''}" data-a="missionStart" ${ok && !busy ? '' : 'disabled'}>${busy === 'missionStart' ? '<span class="spin"></span>Starting…' : ic('play', 14) + 'Start mission'}</button></div></div>`
+}
+
+const stepIcon = s => s === 'done' ? ic('circle-check', 16) : s === 'doing' ? '<span class="spin"></span>' : s === 'skipped' ? ic('circle-x', 16) : ic('circle-dot', 16)
+const planHtml = m => `<section><h5>${ic('route', 13)}Plan<em>${m.plan.filter(s => s.status === 'done').length}/${m.plan.length}</em></h5>${m.plan.length ? `<ul class="plan">${m.plan.map(s => `<li class="${s.status}"><span class="st">${stepIcon(s.status)}</span><span><span class="t">${mdi(s.title)}</span>${s.detail ? `<small>${mdi(s.detail)}</small>` : ''}</span></li>`).join('')}</ul>` : `<div class="hint">${LIVE.includes(m.status) ? '<span class="spin"></span>Writing the plan…' : 'No plan yet.'}</div>`}</section>`
+const notesHtml = m => { const n = Object.entries(m.notes); return n.length ? `<section><h5>${ic('lightbulb', 13)}What I’ve learned<em>kept if Heliarc restarts</em></h5><div class="notes">${n.map(([k, v]) => `<p><b>${esc(k)}</b> · ${mdi(v)}</p>`).join('')}</div></section>` : '' }
+const condHtml = m => `<section><h5>${ic('target', 13)}Your conditions<em>${m.conditions.filter(c => c.met).length} of ${m.conditions.length} checked</em></h5><div class="crit">${m.conditions.map(c => `<div class="${c.met ? 'ok' : c.proof ? 'no' : ''}">${ic(c.met ? 'circle-check' : c.proof ? 'circle-x' : 'circle-dot', 15)}<span>${esc(c.text)}${c.proof ? `<small>${mdi(c.proof)}</small>` : ''}</span></div>`).join('')}</div></section>`
+const LOGIC = { done: 'check', fail: 'circle-x', run: null, bad: 'circle-x', dec: 'sparkles', you: 'message-circle', info: 'circle-dot' }
+function logHtml(m, all) {
+  const rows = (all ? m.log : m.log.slice(-12)).map(e => { const k = e.kind === 'step' ? e.state : e.kind; return `<li class="${k}"><time>${hhmm(e.at)}</time>${LOGIC[k] ? ic(LOGIC[k], 14) : '<span class="spin"></span>'}<span>${esc(e.kind === 'step' ? label(e) + (e.error ? ': ' + e.error : '') : e.kind === 'dec' ? 'Decided: ' + e.text : e.kind === 'you' ? 'You: ' + e.text : e.text).replace(/\*\*|__|`/g, '')}</span></li>` }).join('')
+  return `<section><h5>${ic('history', 13)}Journal<em>${m.spent.steps} actions</em></h5>${rows ? `<ul class="log">${rows}</ul>` : '<div class="hint">Nothing yet.</div>'}${m.log.length > 12 ? `<button class="addc" data-a="log" style="margin-top:6px">${all ? 'Show less' : 'Show everything'}</button>` : ''}</section>`
+}
+const decisions = m => { const d = m.log.filter(e => e.kind === 'dec').slice(-3).reverse(); return d.length ? `<section><h5>${ic('sparkles', 13)}Decided for you</h5><div class="chips">${d.map(e => `<div class="card info" style="padding:var(--space-2) var(--space-3)"><div><small style="color:var(--fg)">${mdi(e.text)}</small></div><button class="ds-btn ghost sm" data-change="${esc(e.text)}">Change</button></div>`).join('')}</div></section>` : '' }
+
+function status(m) { // the card that says what is going on, with the way out
+  const a = m.ask, b = x => busy === x ? 'is-loading' : ''
+  if (m.status === 'needs' && a) {
+    const t = { sign_in: ['key-round', 'Sign-in needed'], payment: ['wallet', 'Payment is yours'], question: ['message-circle', 'A question for you'], confirm: ['triangle-alert', 'Allow this?'] }[a.kind] || ['bell', 'It needs you']
+    const act = a.kind === 'confirm' ? `<button class="ds-btn sm" data-ans="no">Deny</button><button class="ds-btn sm primary" data-ans="yes">Allow</button>`
+      : a.kind === 'question' ? `<input class="ds-field" id="reply" placeholder="Your answer…" maxlength="1000" aria-label="Your answer"><button class="ds-btn sm primary" data-ans="reply">Send</button>`
+      : `<button class="ds-btn sm primary" data-ans="done">I’m done, continue</button>`
+    return `<div class="card warn">${ic(t[0], 18)}<div><b>${t[1]}</b><small>${mdi(a.message)}</small><div class="row">${act}</div></div></div>`
+  }
+  const card = (cls, i, title, sub, btn) => `<div class="card ${cls}">${ic(i, 18)}<div><b>${title}</b>${sub ? `<small>${sub}</small>` : ''}${btn ? `<div class="row">${btn}</div>` : ''}</div></div>`
+  if (m.status === 'paused') return card('info', 'pause', 'Paused', 'Nothing moves until you resume. The plan and what it learned are kept.', `<button class="ds-btn sm primary ${b('missionResume')}" data-a="missionResume">${ic('play', 13)}Resume</button>`)
+  if (m.status === 'limit') return card('warn', m.limit === 'budget' ? 'wallet' : 'history', m.limit === 'budget' ? 'Stopped at its spend limit' : 'Stopped at its time limit', 'Everything it found is below. Give it more to carry on.', `<button class="ds-btn sm primary ${b('missionMore')}" data-a="missionMore">${m.limit === 'budget' ? 'Give it $3 more' : 'Give it 30 min more'}</button>`)
+  if (m.status === 'stuck') return card('warn', 'circle-alert', 'It stopped making progress', 'It went two rounds without doing anything. Add an instruction below, or resume.', `<button class="ds-btn sm ${b('missionResume')}" data-a="missionResume">Resume</button>`)
+  if (m.status === 'error') return card('bad', 'circle-alert', esc(m.error || 'Something went wrong.'), 'What it did is kept.', `<button class="ds-btn sm primary ${b('missionResume')}" data-a="missionResume">Try again</button>`)
+  if (m.status === 'stopped') return card('', 'circle-x', 'Stopped by you', 'What it did and found is kept.', `<button class="ds-btn sm ${b('missionResume')}" data-a="missionResume">Resume</button>`)
+  if (m.status === 'run' && m.resumedAt && Date.now() - m.resumedAt < 600000) return card('info', 'rotate-cw', 'Picked up where it stopped', `Heliarc was closed. It looks at the page first, so nothing is done twice.`)
+  return ''
+}
+
+function follow(m) { // a mission under way, or stopped before the end
+  const [cls, word] = STATUS[m.status] || ['', m.status], live = LIVE.includes(m.status), plan = m.plan.length ? Math.round(m.plan.filter(s => s.status === 'done' || s.status === 'skipped').length / m.plan.length * 100) : 0
+  const ctl = live ? `<button class="ds-btn sm ${busy === 'missionPause' ? 'is-loading' : ''}" data-a="missionPause">${ic('pause', 13)}Pause</button><button class="ds-btn sm ghost" data-a="missionStop">Stop</button>` : ''
+  return `<div class="mh"><div class="top">${ic('target', 18)}<b title="${esc(m.goal)}">${esc(m.title)}</b>${ctl}<button class="icb" data-a="missionClose" aria-label="Close the panel" title="Close the panel (it keeps working)">${ic('x', 16)}</button></div>
+    <div class="meta"><span class="pill ${cls}">${word}</span>${m.opts.always ? `<span class="pill acc">${ic('zap', 12)}Always accept</span>` : ''}<span class="pill">${ic('history', 12)}${mins(m.spent.ms)}${m.opts.minutes ? ' of ' + mins(m.opts.minutes * 60000) : ''}</span><span class="pill">${ic('wallet', 12)}$${m.spent.usd.toFixed(2)} of $${m.opts.budget}</span></div>
+    <div class="bar"><span style="width:${plan}%"></span></div></div>
+  <div class="mb">${status(m)}${planHtml(m)}${decisions(m)}${notesHtml(m)}${condHtml(m)}${logHtml(m, showLog)}</div>
+  <div class="mf">${m.inbox?.length ? `<div class="hint">${ic('check', 13)}Sent. It reads it at its next step.</div>` : ''}<input class="ds-field" id="ins" placeholder="${live ? 'Add an instruction without stopping it…' : 'Add an instruction and start again…'}" value="${esc(draft)}" maxlength="1000" aria-label="Add an instruction"><div class="hint">Enter to send. ${live ? 'It adjusts its plan at its next step.' : 'It starts again from where it is.'}</div></div>`
+}
+
+function report(m) { // done: what is left for you first, then the proof, then what it couldn't do
+  const r = m.report || {}
+  return `<div class="mh"><div class="top"><span style="color:var(--ok);display:grid">${ic('circle-check', 18)}</span><b title="${esc(m.goal)}">${esc(m.title)}</b><button class="icb" data-a="missionClose" aria-label="Close the panel" title="Close">${ic('x', 16)}</button></div>
+    <div class="meta"><span class="pill ok">Done</span><span class="pill">${ic('history', 12)}${mins(m.spent.ms)}</span><span class="pill">${ic('wallet', 12)}$${m.spent.usd.toFixed(2)}</span><span class="pill">${m.spent.steps} actions</span></div></div>
+  <div class="mb">
+    ${r.left ? `<div class="card warn">${ic('bell', 18)}<div><b>Left for you</b><small>${mdi(r.left)}</small></div></div>` : ''}
+    ${r.summary ? `<div class="summary">${md(r.summary)}</div>` : ''}
+    ${condHtml(m)}
+    ${r.couldNot?.length ? `<div class="card bad">${ic('circle-x', 18)}<div><b>${r.couldNot.length === 1 ? '1 thing it couldn’t do' : r.couldNot.length + ' things it couldn’t do'}</b>${r.couldNot.map(s => `<small>${mdi(s)}</small>`).join('')}</div></div>` : ''}
+    ${notesHtml(m)}${decisions(m)}${logHtml(m, showLog)}
+  </div>
+  <div class="mf"><input class="ds-field" id="ins" placeholder="Ask for a change, it carries on this mission…" value="${esc(draft)}" maxlength="1000" aria-label="Ask for a change"><div class="row"><span class="hint sp">Enter to send</span><button class="ds-btn sm" data-a="missionHide">Remove from the sidebar</button></div></div>`
+}
+
+function index() { // no mission picked: the list, or how to start one
+  const shown = list.filter(m => m.status !== 'draft' && !m.hidden)
+  return `<div class="mh"><div class="top">${ic('target', 18)}<b>Missions</b><button class="icb" data-a="missionClose" aria-label="Close" title="Close">${ic('x', 16)}</button></div></div>
+  <div class="mb">${shown.length ? `<div class="chips">${shown.map(m => { const [cls, w] = STATUS[m.status] || ['', m.status]; return `<button class="item" data-open="${m.id}">${ic('target', 16)}<div><b>${esc(m.title)}</b><small>${w} · ${mins(m.spent.ms)}</small></div><span class="pill ${cls}">${w}</span></button>` }).join('')}</div>`
+    : `<div class="ds-empty">${ic('target', 28)}<b>No mission yet</b><span>Type what you want in the command bar, then press <kbd>${navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl'}</kbd>+<kbd>↵</kbd>.</span></div>`}</div>`
+}
+
+function render() {
+  const m = M(), keep = document.activeElement, id = keep?.id || (keep?.dataset?.c != null ? 'c' + keep.dataset.c : null), pos = keep?.selectionStart
+  const scroll = $('.mb')?.scrollTop
+  $('#mp').innerHTML = !m ? index() : m.status === 'draft' ? launch(m) : m.status === 'done' ? report(m) : follow(m)
+  if (scroll != null && $('.mb')) $('.mb').scrollTop = scroll
+  const back = id && (id[0] === 'c' && /^c\d+$/.test(id) ? $(`[data-c="${id.slice(1)}"]`) : document.getElementById(id))
+  if (back && back.focus) { back.focus(); try { back.setSelectionRange(pos, pos) } catch {} }
+}
+const formRead = () => { if (!form) return; form.goal = $('#goal')?.value ?? form.goal; if ($('#always')) form.opts = { always: $('#always').checked, minutes: +$('#minutes').value, budget: +$('#budget').value } }
+document.addEventListener('click', e => {
+  const link = e.target.closest('#mp a[href]'); if (link) { e.preventDefault(); return api.call('open', link.href) }
+  const t = e.target.closest('button'); if (!t || t.disabled) return
+  const m = M(), a = t.dataset.a
+  if (t.dataset.open) { sel = t.dataset.open; showLog = false; api.call('missionShow', sel); return render() }
+  if (t.dataset.add != null) { form.conditions.push(''); render(); return $(`[data-c="${form.conditions.length - 1}"]`)?.focus() }
+  if (t.dataset.rm != null) { form.conditions.splice(+t.dataset.rm, 1); return render() }
+  if (t.dataset.change) { draft = `About “${t.dataset.change.slice(0, 80)}”: `; render(); const f = $('#ins'); f.focus(); return f.setSelectionRange(draft.length, draft.length) }
+  if (t.dataset.ans) { const v = t.dataset.ans === 'reply' ? $('#reply').value.trim() : t.dataset.ans; if (v) call('missionAnswer', v); return }
+  if (a === 'log') { showLog = !showLog; return render() }
+  if (a === 'missionClose') return api.call('missionClose')
+  if (a === 'missionStart') { formRead(); return call('missionStart', { goal: form.goal, conditions: form.conditions, opts: form.opts }) }
+  if (a === 'missionRedraft') { form.conditions = null; return call('missionRedraft') }
+  if (a === 'missionMore') return call('missionResume', true)
+  if (a === 'missionHide') { call('missionHide'); sel = null; form = null; return }
+  if (a) call(a)
+})
+document.addEventListener('input', e => {
+  if (e.target.dataset.c != null) form.conditions[+e.target.dataset.c] = e.target.value
+  if (e.target.id === 'goal') form.goal = e.target.value
+  if (e.target.id === 'ins') draft = e.target.value
+})
+document.addEventListener('change', () => formRead())
+document.addEventListener('keydown', e => {
+  if (e.isComposing) return
+  if (e.key === 'Enter' && e.target.id === 'ins' && draft.trim()) { const v = draft.trim(); draft = ''; call('missionInstruct', v) }
+  if (e.key === 'Enter' && e.target.id === 'reply' && e.target.value.trim()) call('missionAnswer', e.target.value.trim())
+  if (e.key === 'Enter' && e.target.dataset.c != null) { e.preventDefault(); form.conditions.splice(+e.target.dataset.c + 1, 0, ''); render(); $(`[data-c="${+e.target.dataset.c + 1}"]`)?.focus() }
+  if (e.key === 'Escape') api.call('missionClose')
+})
+api.on('missions', s => {
+  const before = M()?.status; list = s.list; if (s.sel !== undefined && s.sel !== sel) { sel = s.sel; showLog = false; draft = '' }
+  if (M()?.status !== before || busy === 'missionAnswer' || busy === 'missionInstruct' || busy === 'missionRedraft') busy = null
+  render()
+})
+setInterval(() => M() && LIVE.includes(M().status) && render(), 30000) // the minutes go on even when nothing new happens
+api.call('missionReady')
+</script>

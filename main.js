@@ -1,5 +1,8 @@
 const { app, BaseWindow, WebContentsView, webContents, ipcMain, session, Menu, shell, safeStorage, clipboard, screen, dialog, desktopCapturer, net, components } = require('electron')
 const path = require('path'), fs = require('fs'), os = require('os')
+const headless = require('./lib/headless'), HEADLESS = headless.mode(process.argv) === 'run' // the browser with no window, driven by an AI assistant (lib/headless.js)
+if (headless.mode(process.argv) && !HEADLESS) { app.dock?.hide(); app.disableHardwareAcceleration(); app.commandLine.appendSwitch('log-level', '3'); app.setPath('userData', path.join(os.tmpdir(), 'heliarc-headless-cli')); return headless.cli(headless.mode(process.argv)).then(code => app.exit(code)) } // `--headless start|stop|status|token`: a command, not a browser
+if (HEADLESS) { app.dock?.hide(); headless.logTo() } // no Dock icon, no menu bar, never in front
 const blockerLib = require('@ghostery/adblocker-electron'), { ElectronBlocker } = blockerLib
 const bangs = require('./bangs')
 const resolve = input => bangs.resolve(input, settings)
@@ -21,13 +24,16 @@ const { InMemoryTransport } = require('@modelcontextprotocol/sdk/inMemory.js')
 
 const TEST = process.argv.some(a => /^--(selftest|motioncheck)/.test(a))
 if (process.env.HELIARC_USER_DATA) app.setPath('userData', process.env.HELIARC_USER_DATA)
+if (HEADLESS) app.setPath('userData', headless.dir()) // its own profile: never the user's tabs, session or logins
 if (TEST) { // tests never touch the real Downloads folder (nor, unless told otherwise, the real profile)
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'heliarc-test-'))
   if (!process.env.HELIARC_USER_DATA) app.setPath('userData', path.join(tmp, 'data'))
   app.setPath('downloads', path.join(tmp, 'downloads')); fs.mkdirSync(app.getPath('downloads'))
 }
 
+const HIDDEN = { frame: false, transparent: true, opacity: 0, focusable: false, skipTaskbar: true, hasShadow: false, resizable: false, x: 0, y: 0 } // the headless window: there, so pages draw, but nobody sees it
 const TITLEBAR = 36 // room for the Mac window buttons when the sidebar (which normally holds them) is on the right
+const MISSION = 400 // the mission panel, right of the page (ui/mission.html)
 const SIDEBAR = 262, GAP = 8, EDGE = 6, PEEKBAR = 44, LITTLEBAR = 44
 const ICON = path.join(__dirname, 'assets', process.platform === 'darwin' ? 'icon-mac.png' : 'icon.png') // the Mac icon already carries its own rounded-square shape
 const SYSTEM = require('url').pathToFileURL(path.join(__dirname, 'ui', 'system.html')).href // the screen for a page that can't load, an offline browser, a crashed tab, an invalid certificate
@@ -50,7 +56,7 @@ const PIP_ON = `(async () => { const v = [...document.querySelectorAll('video')]
 const PIP_OFF = `document.pictureInPictureElement && document.exitPictureInPicture()`
 const MEDIA_TOGGLE = `(() => { const m = [...document.querySelectorAll('video,audio')]; const on = m.filter(x => !x.paused); if (on.length) { on.forEach(x => x.pause()); return false } (m.find(x => x.currentTime > 0) || m[0])?.play(); return true })()`
 
-let win, ui, cmd, panel, find, peekUi, edge, little, askUi
+let win, ui, cmd, panel, find, peekUi, edge, little, askUi, missionUi
 let tabs = [], folders = [], archive = [], history = [], downloads = [], vault = [], profile = {}, settings = structuredClone(DEFAULTS)
 let closed = [], undoFolder = null // closed: the last closed tabs, for Mod+Shift+T; undoFolder: the folder just deleted, for a few seconds
 let active = null, space = 0, nextId = 1, blocked = 0, blockerState = 'loading', copied = false // copied: the address pill says "Link copied" for a moment after Mod+Shift+C
@@ -81,7 +87,7 @@ const push = () => {
   const c = listed(active) ? cur() : null, nav = c?.view?.webContents?.navigationHistory
   const s = {
     active: listed(active) ? active : null, space, spaces: SPACES, copied, undoFolder: undoFolder?.f.name ?? null, update, updater, version: app.getVersion(), blocked, blockerState, adHost: privacy.host(c?.url || ''), blocksOn: privacy.activeBlocks(settings), blocksLocked: settings.blockedSites.filter(blockLocked), siteOff: Object.values(SITE_OFF).filter(f => settings[f].includes(privacy.host(c?.url || ''))).length, canBack: nav?.canGoBack() ?? false, canFwd: nav?.canGoForward() ?? false,
-    askReady: !!assistantCfgRaw().key, git: gitPublic(),
+    askReady: !!assistantCfgRaw().key, git: gitPublic(), missions: missions?.summary() ?? [], missionOpen: missionShown(),
     sidebar, split: split?.every(listed) ? split : null, folders, archive: archive.slice(0, 200), downloads: downloads.filter(d => !d.private || space === PRIVATE).slice(0, 50), settings, engines: Object.fromEntries(Object.entries(bangs.ENGINES).map(([k, v]) => [k, v[0]])), permLabels: { camera: 'Camera', microphone: 'Microphone', geolocation: 'Location', notifications: 'Notifications', 'clipboard-read': 'Clipboard', midi: 'MIDI devices', midiSysex: 'MIDI devices (system exclusive)', fileSystem: 'Files' }, lists: Object.fromEntries(Object.entries(LISTS).map(([k, v]) => [k, v[0]])), keys: keys.resolve(settings.shortcuts),
     labels: Object.fromEntries(Object.entries(keys.ACTIONS).map(([a, [l]]) => [a, l])), canSavePw: safeStorage.isEncryptionAvailable(),
     media: listed(mediaTab) ? { id: mediaTab, playing: !!byId(mediaTab).playing } : null,
@@ -95,8 +101,9 @@ const pushSoon = () => { soon ??= setTimeout(() => { soon = null; push() }, 250)
 
 const onRight = () => settings.sidebarSide === 'right'
 function content() {
-  const { width, height } = win.getContentBounds(), side = sidebar ? SIDEBAR : GAP, y = onRight() && process.platform === 'darwin' ? TITLEBAR : GAP
-  return { x: onRight() ? GAP : side, y, w: width - side - GAP, h: height - y - GAP, width, height }
+  const { width, height } = win.getContentBounds(); if (HEADLESS) return { x: 0, y: 0, w: width, h: height, width, height } // no sidebar to make room for: the page is the whole window
+  const side = sidebar ? SIDEBAR : GAP, y = onRight() && process.platform === 'darwin' ? TITLEBAR : GAP
+  return { x: onRight() ? GAP : side, y, w: width - side - GAP - (missionShown() ? MISSION + GAP : 0), h: height - y - GAP, width, height } // the mission panel takes its room from the page
 }
 function layout() {
   const c = content(), full = { x: 0, y: 0, width: c.width, height: c.height }
@@ -112,11 +119,12 @@ function layout() {
   })
   if (hungTab && !tabs.includes(hungTab)) hungTab = null
   if (hungUi) { const on = !!hungTab && isShown(hungTab.id); on && hungUi.setBounds(hungTab.view.getBounds()); hungUi.setVisible(on) }
+  if (missionUi) { missionUi.setVisible(missionShown()); missionShown() && missionUi.setBounds({ x: c.x + c.w + GAP, y: c.y, width: MISSION, height: c.h }) }
   if (askUi) { const w = Math.min(560, c.w - 40); askUi.setBounds({ x: c.x + Math.round((c.w - w) / 2), y: Math.max(c.y, c.y + c.h - askH - 18), width: w, height: askH }) }
   if (peek) { const r = peekRect(); peek.view.setBounds({ x: r.x, y: r.y + PEEKBAR, width: r.w, height: r.h - PEEKBAR }) }
 }
 function stack() { // z-order: sidebar < pages < peek < floating sidebar < edge < find < panel < command bar
-  const order = [!floating && ui, ...tabs.map(t => t.view), hungUi, peekUi, peek?.view, floating && ui, edge, find, askUi, panel, cmd]
+  const order = [!floating && ui, ...tabs.map(t => t.view), hungUi, missionUi, peekUi, peek?.view, floating && ui, edge, find, askUi, panel, cmd]
   order.forEach(v => v && win.contentView.addChildView(v))
 }
 const refresh = () => { tabs.forEach(t => t.view?.setVisible(isShown(t.id))); layout(); push() }
@@ -129,7 +137,7 @@ const lockScreen = wc => { // Heliarc's own screens (the ones with the bridge to
   wc.setWindowOpenHandler(() => ({ action: 'deny' }))
   wc.on('will-navigate', (e, u) => { if (!u.startsWith(require('url').pathToFileURL(path.join(__dirname, 'ui')).href)) e.preventDefault() })
 }
-const pagePrefs = partition => ({ partition, sandbox: true, contextIsolation: true, preload: TABPRELOAD }) // the same for tabs, Peek and the Little window
+const pagePrefs = partition => ({ partition, sandbox: true, contextIsolation: true, preload: TABPRELOAD, ...(HEADLESS && { backgroundThrottling: false, additionalArguments: ['--heliarc-headless'] }) }) // headless: the window is never shown, the pages must still run and draw // the same for tabs, Peek and the Little window
 // window.open(url, name, 'width=420,height=560'): a sign-in or payment window. It must stay linked to the page that opened it (it reports back with postMessage / window.opener),
 // so it is a real window, not a tab. Only the tab in front can open one, and only a sized popup: plain links keep opening tabs (Shift+click = Peek)
 const POPUP = /\b(width|height|popup)\b/i
@@ -138,8 +146,8 @@ app.once('before-quit', () => { quitting = true }); process.once('exit', () => {
 const NO_OPEN = /^(data|javascript|vbscript):/i // addresses a page may never open by window.open or a link: Chromium blocks data: pages opened by a page, and loadURL would skip that
 const popupHandler = (tab, wc) => ({ url, disposition, features, frameName, postBody, referrer }) => { // wc: the page the handler belongs to (the tab's, or one of its popups)
   if (NO_OPEN.test(url)) return { action: 'deny' }
-  if (disposition === 'new-window' && POPUP.test(features) && tab.id === active) return { action: 'allow', overrideBrowserWindowOptions: { title: 'Heliarc', icon: ICON, autoHideMenuBar: true } }
-  if (disposition === 'new-window' && !features) { openPeek(url); return { action: 'deny' } }
+  if (disposition === 'new-window' && POPUP.test(features) && tab.id === active && !HEADLESS) return { action: 'allow', overrideBrowserWindowOptions: { title: 'Heliarc', icon: ICON, autoHideMenuBar: true } }
+  if (disposition === 'new-window' && !features && !HEADLESS) { openPeek(url); return { action: 'deny' } }
   if (disposition === 'foreground-tab' && (!frameName || frameName === '_blank') && !postBody && /^https?:/i.test(url) && privacy.site(url) === privacy.site(wc.getURL())) { wc === tab.view?.webContents ? loadWeb(wc, tab, url, referrer) : wc.loadURL(url, { httpReferrer: referrer }); return { action: 'deny' } } // a link that stays on the same site (target=_blank) navigates this tab; Cmd+click still opens a new one
   const to = routeFor(url)
   if (to != null && to !== tab.space && !SPACES[tab.space].private) { newTab(url); return { action: 'deny' } } // sent to another space: it can't stay linked
@@ -190,7 +198,7 @@ function makeView(tab, opened) { // opened: the window options Electron made for
   wc.on('did-create-window', guard) // a popup gets the same protections, and its own popups too
   wc.on('page-title-updated', (_, t) => { tab.title = t; if (history[0]?.url === wc.getURL() && !SPACES[tab.space].private) { history[0].title = t; store.save('history', history) } push() })
   wc.on('page-favicon-updated', (_, icons) => { tab.icon = icons[0]; push() })
-  wc.on('did-start-loading', () => { tab.loading = true; tab.error = null; push() })
+  wc.on('did-start-loading', () => { tab.loading = true; tab.error = null; tab.notice = null; push() })
   wc.on('did-stop-loading', () => { tab.loading = false; push() })
   wc.on('did-navigate', (_, u) => { if (hostOf(u) !== hostOf(tab.url)) tab.manual = false; tab.fitW = null; if (isShown(tab.id)) wc.setZoomFactor(tab.manual ? tab.zf : 1); if (u.startsWith(SYSTEM)) { tab.url = tab.sys?.url || ''; tab.error = tab.sys?.msg || null } else { tab.sys = null; tab.url = u.startsWith(UI) ? '' : u; visit(tab, u) } push() })
   wc.on('did-finish-load', () => { tab.upN = 0; setTimeout(() => fitSoon(tab), 500) })
@@ -211,6 +219,7 @@ function makeView(tab, opened) { // opened: the window options Electron made for
   wc.on('unresponsive', () => { if (hungTab && hungTab !== tab && isShown(hungTab.id)) return; hungTab = tab; layout(); hungUi.webContents.send('hung', { host: hostOf(tab.url) || 'This page' }) })
   wc.on('responsive', () => { if (hungTab === tab) endHung() })
   wc.on('will-prevent-unload', e => { // the page asks "Leave site?" (unsaved changes)
+    if (HEADLESS) return e.preventDefault() // the assistant asked to leave: it leaves
     const i = dialog.showMessageBoxSync(win, { type: 'question', message: 'Leave this page?', detail: 'Changes you made may not be saved.', buttons: ['Leave', 'Stay'], defaultId: 1, cancelId: 1 })
     if (i === 0) e.preventDefault()
   })
@@ -669,7 +678,7 @@ function setupSession(ses) {
     const need = permsOf(permission, d), host = privacy.host(d.requestingUrl || wc.getURL()), saved = settings.sitePerms[host] || {}
     if (!need.length || !host) return cb(false)
     if (need.some(n => saved[n] === false)) return cb(false)
-    cb(need.every(n => saved[n] === true) || await askPermission(host, need, priv))
+    cb(need.every(n => saved[n] === true) || await askPermission(host, need, priv, wc))
   })
   ses.setDisplayMediaRequestHandler(async (req, cb) => { // screen sharing (Meet, Zoom…): the macOS picker, or a list of screens and windows elsewhere
     const sources = (await desktopCapturer.getSources({ types: ['screen', 'window'] })).slice(0, 8), i = await choose(`${privacy.host(req.securityOrigin)} wants to share your screen`, sources.map(x => x.name), { detail: 'Choose what to share.' })
@@ -694,7 +703,7 @@ function setupSession(ses) {
     removeTab: wc => { const t = tabOf(wc); if (t) closeTab(t.id) },
     createWindow: async d => { // chrome.windows.create: pop-out windows (Bitwarden's unlock / login window)
       const url = [d.url].flat()[0], sp = SPACES.find(x => session.fromPartition(x.partition) === ses)
-      const w = new BaseWindow({ width: d.width || 420, height: d.height || 640, x: d.left, y: d.top, parent: win, title: 'Heliarc', icon: ICON, backgroundColor: '#ffffff', minimizable: false })
+      const w = new BaseWindow({ width: d.width || 420, height: d.height || 640, x: d.left, y: d.top, parent: win, show: !HEADLESS, title: 'Heliarc', icon: ICON, backgroundColor: '#ffffff', minimizable: false })
       const v = new WebContentsView({ webPreferences: { partition: sp.partition, sandbox: true, contextIsolation: true } })
       w.contentView.addChildView(v)
       const fit = () => { const { width, height } = w.getContentBounds(); v.setBounds({ x: 0, y: 0, width, height }) }
@@ -732,11 +741,18 @@ const say = n => PERMS[n] || `open ${n.slice(5)}: links in another app`
 const permsOf = (permission, d) => permission === 'openExternal' ? [openKey(d?.externalURL)].filter(Boolean) : permission === 'media' ? (d?.mediaTypes || [d?.mediaType]).filter(t => t === 'video' || t === 'audio').map(t => t === 'video' ? 'camera' : 'microphone') : PERMS[permission] ? [permission] : []
 // one native choice box for every picker below (screens, devices, certificates); returns the index picked, or -1
 async function choose(message, names, { detail, cancel = 'Cancel', safe = false } = {}) {
+  if (HEADLESS) { refuse(null, message); return -1 }
   const list = names.slice(0, 8), { response } = await dialog.showMessageBox(win, { message, detail, buttons: [...list, cancel], cancelId: list.length, defaultId: safe ? list.length : 0 })
   return response < list.length ? response : -1
 }
 const asking = new Map() // one question at a time per site and permission
-function askPermission(host, need, priv) { // priv: Private keeps nothing, so no "Remember for this site"
+// Heliarc headless: nobody is there to answer a question, so it is refused, and the assistant reads why in the tab (list_tabs, and the answer of open_tab, click…)
+function refuse(wc, what) {
+  const t = (wc && tabOf(wc)) || cur(); console.log('headless: refused', what)
+  if (t) { t.notice = `Heliarc headless refused this: ${what}. Nobody is there to answer, so every question of a site is refused.`; push() }
+}
+function askPermission(host, need, priv, wc) { // priv: Private keeps nothing, so no "Remember for this site"
+  if (HEADLESS) { refuse(wc, `${host} wants to ${need.map(say).join(' and ')}`); return Promise.resolve(false) }
   const key = host + need.join() + priv
   if (!asking.has(key)) asking.set(key, dialog.showMessageBox(win, {
     message: `${host} wants to ${need.map(say).join(' and ')}`,
@@ -763,6 +779,7 @@ app.on('login', (e, wc, d, info, cb) => { // a sign-in window opens for the page
   e.preventDefault()
   const mine = wc && [wc.getURL(), navTo.get(wc)].some(u => u && privacy.site(u) === privacy.site(d.url))
   if (!info.isProxy && !mine) return cb()
+  if (HEADLESS) { refuse(wc, `${info.host} asks for a user name and password (HTTP sign-in)`); return cb() }
   authQueue = authQueue.then(() => !info.isProxy && wc.isDestroyed() ? null : askLogin({ host: info.host, realm: info.realm, proxy: info.isProxy })).then(r => r ? cb(r.user, r.pass) : cb()) // waiting sign-ins of a tab closed meanwhile are dropped
 })
 const trustedCerts = new Set(), askedCerts = new Map() // hosts the user chose to open anyway, for this session
@@ -773,6 +790,7 @@ app.on('certificate-error', (e, wc, url, error, cert, cb) => {
   if (!askedCerts.has(host)) askedCerts.set(host, choose(`Your connection to ${host} isn’t private`, ['Continue anyway (unsafe)'], { detail: `${error}. Attackers might be trying to steal your information.`, cancel: 'Go back', safe: true }).then(i => { i === 0 && trustedCerts.add(host); return i === 0 }).finally(() => askedCerts.delete(host)))
   askedCerts.get(host).then(cb)
 })
+ipcMain.on('headless:dialog', (e, what) => HEADLESS && refuse(e.sender, what))
 ipcMain.handle('sys:trust', e => { // "Continue anyway" on the invalid-certificate screen
   const t = ownerOf(e.sender)
   if (!t || t.sys?.kind !== 'cert' || !e.senderFrame?.url.startsWith(SYSTEM)) return
@@ -829,7 +847,7 @@ app.on('select-client-certificate', async (e, wc, url, list, cb) => {
 })
 let update = null // a newer release, when there is one
 let updater = null, installing = false // the background download of that release (Mac, signed app): { state: 'downloading' | 'ready' | 'error' }
-const autoUpdate = !TEST && process.platform === 'darwin' && app.isPackaged ? autoupdate.setup({
+const autoUpdate = !TEST && !HEADLESS && process.platform === 'darwin' && app.isPackaged ? autoupdate.setup({
   autoUpdater: require('electron').autoUpdater, feed: `https://update.electronjs.org/mikedotJS/heliarc/darwin-${process.arch}/${app.getVersion()}`,
   onChange: s => { updater = s; if (s?.state === 'error') installing = false; push() },
 }) : null
@@ -918,12 +936,12 @@ const urlArg = argv => { for (const a of argv) { const u = /^https?:\/\//i.test(
 const mcpSecrets = new Set() // sites whose cookies the user let an AI assistant read, until Heliarc quits
 const mcpHost = {
   version: app.getVersion(),
-  tabs: () => tabs.filter(t => !SPACES[t.space].private).map(t => ({ id: t.id, title: t.title, url: t.url, space: SPACES[t.space].name, active: t.id === active, pinned: t.pinned, loading: t.loading, asleep: t.asleep, error: t.error })),
+  tabs: () => tabs.filter(t => !SPACES[t.space].private).map(t => ({ id: t.id, title: t.title, url: t.url, space: SPACES[t.space].name, active: t.id === active, pinned: t.pinned, loading: t.loading, asleep: t.asleep, error: t.error, ...(t.notice && { notice: t.notice }) })),
   spaces: () => SPACES.filter(s => !s.private).map(s => s.name),
   page: id => { const t = byId(id); return t?.view && isShown(id) ? t.view.webContents : null },
   awake: id => { const t = byId(id); return t?.view && !SPACES[t.space].private ? t.view.webContents : null }, // DevTools tools: a tab awake, in front or not
   devtools: id => { const wc = byId(id)?.view?.webContents; if (wc && !wc.isDevToolsOpened()) wc.openDevTools({ mode: 'detach' }) },
-  allowSecrets: async site => mcpSecrets.has(site) || (await choose(`An AI assistant wants the cookies of ${site}`, ['Allow until Heliarc quits'], { detail: 'With them it can act on this site as you, from anywhere. Allow only if you asked it to.', cancel: 'Deny', safe: true }) === 0 && !!mcpSecrets.add(site)),
+  allowSecrets: async site => { if (HEADLESS) throw new Error('Heliarc headless never hands out cookies: nobody is there to allow it'); return mcpSecrets.has(site) || (await choose(`An AI assistant wants the cookies of ${site}`, ['Allow until Heliarc quits'], { detail: 'With them it can act on this site as you, from anywhere. Allow only if you asked it to.', cancel: 'Deny', safe: true }) === 0 && !!mcpSecrets.add(site)) },
   open: (url, name) => { const named = SPACES.findIndex(s => s.name.toLowerCase() === name?.toLowerCase()); return newTab(url, named >= 0 ? named : routeFor(url) ?? (SPACES[space].private ? 0 : space)).id },
   navigate: (id, url) => { activate(id); return go(url)?.id ?? id }, // a routed site may open in a new tab of its own space: that tab is the answer
   activate, close: closeTab,
@@ -948,7 +966,8 @@ const mcpHost = {
   downloads: () => downloads.filter(d => !d.private).slice(0, 50).map(d => ({ name: d.name, path: d.path, url: d.url, state: d.state, bytes: d.received || d.total, at: new Date(d.at).toISOString() })),
   history: (id, action) => { const wc = byId(id).view.webContents; action === 'reload' ? wc.reload() : action === 'back' ? wc.navigationHistory.goBack() : wc.navigationHistory.goForward() },
 }
-const mcp = mcpLib.create(mcpHost)
+let headlessRun = null // the running headless browser (lib/headless.js): its idle clock
+const mcp = mcpLib.create(mcpHost, HEADLESS ? { port: headless.PORT, onRequest: () => headlessRun?.seen(), onShutdown: () => app.quit() } : {})
 let mcpToken = null
 const mcpSync = async () => { // starts or stops the server to match the setting
   await mcp.stop()
@@ -1036,15 +1055,39 @@ async function askStart(question, follow) { // follow: continues the conversatio
 }
 const askClose = () => { if (askRun?.status === 'run' || askRun?.status === 'confirm') { askRun.ctl.abort(); askRun.confirm?.resolve(false) } askRun = null; askHistory = []; askUi.setVisible(false); (peek?.view || cur()?.view)?.webContents.focus() }
 
+// Missions: a long task Claude carries out on its own until it is really done (lib/mission.js), followed in a panel right of the page (ui/mission.html).
+// Same browser tools as "Ask Heliarc", in-process; "always accept" answers the clicks itself, except paying, ordering or deleting an account.
+let missions = null, missionOpen = false, missionSel = null
+const missionShown = () => missionOpen && !!missionUi && !fsTab
+const missionSend = () => { if (missionUi && !missionUi.webContents.isDestroyed()) missionUi.webContents.send('missions', { list: missions.list(), sel: missionSel }) }
+function missionsInit() {
+  missions = require('./lib/mission').create({
+    store, key: () => assistantCfg().key, here: () => askHere().text,
+    connect: async confirm => {
+      const [a, b] = InMemoryTransport.createLinkedPair(), server = mcpLib.build(mcpHost, { confirm }), client = new McpClient({ name: 'heliarc-mission', version: app.getVersion() })
+      await Promise.all([server.connect(b), client.connect(a)])
+      return { client, close: () => { client.close().catch(() => {}); server.close().catch(() => {}) } }
+    },
+    onChange: () => { missionSend(); pushSoon() },
+    notify: (title, body) => { if (!win?.isFocused()) new (require('electron').Notification)({ title, body: String(body).slice(0, 200) }).show() },
+  })
+}
+function missionNew(goal) { // from the command bar: the launch form opens with what was typed, and Claude writes how it will know it's done
+  goal = String(goal || '').trim(); if (!goal) return
+  if (!settings.assistant || !assistantCfg().key) return openPanel('settings')
+  closeCmd(); missionSel = missions.draft(goal).id; missionOpen = true; refresh(); missionSend(); missionUi.webContents.focus()
+}
+
 let ready
 const whenReady = new Promise(r => { ready = r })
 app.setName('Heliarc')
 app.commandLine.appendSwitch('disable-features', 'Prerender2,NoStatePrefetch,NetworkPrediction') // no speculative page loading
 const gotLock = TEST || app.requestSingleInstanceLock()
 if (!gotLock) app.quit()
-app.on('second-instance', (_, argv) => whenReady.then(() => { const u = urlArg(argv); u ? openExternal(u) : (win.show(), win.focus()) }))
-app.on('open-url', (e, u) => { e.preventDefault(); whenReady.then(() => openExternal(u)) })
-app.on('open-file', (e, f) => { e.preventDefault(); whenReady.then(() => openExternal(require('url').pathToFileURL(f).href)) }) // macOS: a file opened with Heliarc, or dropped on its icon
+const toUser = u => { const [exe, args] = [process.execPath, app.isPackaged ? [] : [app.getAppPath()]]; require('child_process').spawn(exe, [...args, u], { detached: true, stdio: 'ignore' }).unref() } // headless: a link meant for the user goes to the user's Heliarc
+app.on('second-instance', (_, argv) => !HEADLESS && whenReady.then(() => { const u = urlArg(argv); u ? openExternal(u) : (win.show(), win.focus()) }))
+app.on('open-url', (e, u) => { e.preventDefault(); HEADLESS ? toUser(u) : whenReady.then(() => openExternal(u)) })
+app.on('open-file', (e, f) => { e.preventDefault(); const u = require('url').pathToFileURL(f).href; HEADLESS ? toUser(u) : whenReady.then(() => openExternal(u)) }) // macOS: a file opened with Heliarc, or dropped on its icon
 let cleaned = false, clearing = false
 const dropRecords = () => { history = []; downloads = []; store.save('history', history); store.save('downloads', downloads); store.flushAll() } // on disk right away: the exit may come before the slower cleaning is done
 const clearAll = () => { dropRecords(); return Promise.all(SPACES.map(s => wipe(session.fromPartition(s.own)))) } // every profile, the ones set aside by a shared space too
@@ -1058,13 +1101,15 @@ app.on('before-quit', e => { // "clear everything when I quit": cookies, logins,
 app.whenReady().then(async () => {
   if (!gotLock) return // another instance is running: it handles this launch
   await components?.whenReady() // Widevine DRM (castlabs Electron): TF1+, Netflix, Disney+ …
-  if (process.platform === 'darwin') app.dock?.setIcon(ICON)
+  if (process.platform === 'darwin' && !HEADLESS) app.dock?.setIcon(ICON)
   if (process.platform === 'darwin' && app.isPackaged) app.configureWebAuthn({ touchID: { keychainAccessGroup: 'D7F9KXB7PH.app.heliarc.browser.webauthn', promptReason: 'sign in to $1' } }) // passkeys with Touch ID, kept in this Mac's keychain (needs the signed build: scripts/entitlements-app.plist)
   const saved = store.load('session', {})
   settings = { ...structuredClone(DEFAULTS), ...saved.settings, ...(!saved.settings && { spaces: { 1: { shared: true }, 2: { shared: true } } }) } // a new install: Work and Fun share Home's profile, as in Arc; an existing one keeps its profiles until the user shares them
+  if (HEADLESS) Object.assign(settings, { mcp: true, autoPip: false, autoUpdateCheck: false, clearOnQuit: false }) // driven by an assistant: nothing pops up, nothing updates itself
   for (const [i, o] of Object.entries(settings.spaces)) if (SPACES[i] && !SPACES[i].private) { Object.assign(SPACES[i], o); shareSpace(SPACES[i], o.shared) } history = store.load('history', []); vault = store.load('vault', []); profile = store.load('profile', {})
   downloads = store.load('downloads', []).map(d => d.state === 'progressing' || d.state === 'paused' ? { ...d, state: 'interrupted' } : d)
-  win = new BaseWindow({ width: 1280, height: 820, title: 'Heliarc', icon: ICON, backgroundColor: '#2a2a33', ...(process.platform === 'darwin' && { titleBarStyle: 'hidden', trafficLightPosition: { x: 16, y: 16 } }) })
+  win = new BaseWindow({ width: 1280, height: HEADLESS ? 800 : 820, show: !HEADLESS, title: 'Heliarc', icon: ICON, backgroundColor: '#2a2a33', ...(HEADLESS ? HIDDEN : process.platform === 'darwin' && { titleBarStyle: 'hidden', trafficLightPosition: { x: 16, y: 16 } }) })
+  if (HEADLESS) { win.setIgnoreMouseEvents(true); win.showInactive() } // a hidden window draws nothing (no click, no screenshot): this one is shown, but fully transparent, never in front, never focused, and lets the mouse through
   const prefs = { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true }
   const overlay = (file, visible = false) => {
     const v = new WebContentsView({ webPreferences: prefs }); lockScreen(v.webContents)
@@ -1076,7 +1121,7 @@ app.whenReady().then(async () => {
   ElectronChromeExtensions.handleCRXProtocol(session.defaultSession) // extension icons in <browser-action-list>
   ui = new WebContentsView({ webPreferences: { ...prefs, sandbox: false } }); lockScreen(ui.webContents) // not sandboxed: its preload loads the extension toolbar element
   win.contentView.addChildView(ui); ui.webContents.loadFile('ui/arc.html'); const uaReady = readUaMeta(ui.webContents); ui.webContents.on('before-input-event', shortcut)
-  peekUi = overlay('peek.html'); edge = overlay('edge.html'); find = overlay('find.html'); panel = overlay('panel.html'); cmd = overlay('cmdbar.html'); hungUi = overlay('hung.html'); askUi = overlay('ask.html')
+  peekUi = overlay('peek.html'); edge = overlay('edge.html'); find = overlay('find.html'); panel = overlay('panel.html'); cmd = overlay('cmdbar.html'); hungUi = overlay('hung.html'); askUi = overlay('ask.html'); missionUi = overlay('mission.html'); missionsInit()
   win.on('resize', layout)
   win.on('enter-full-screen', layout); win.on('leave-full-screen', layout) // the page follows the window
   win.on('closed', () => app.quit())
@@ -1219,6 +1264,11 @@ app.whenReady().then(async () => {
     if (clash) return { error: `Already used by “${keys.ACTIONS[clash[0]][0]}”` }
     settings.shortcuts[action] = c; push(); return { ok: true }
   })
+  const mission = (n, f) => h(n, (id, ...a) => { missionSel = id ?? missionSel; return f(id, ...a) }) // a button of the mission panel: the mission it shows
+  h('missionReady', missionSend); h('missionClose', () => { missionOpen = false; refresh(); cur()?.view?.webContents.focus() }); h('missionNew', missionNew)
+  mission('missionShow', () => missionSend()); mission('missionRedraft', id => missions.redraft(id)); mission('missionStart', (id, o) => missions.start(id, o)); mission('missionPause', id => missions.pause(id))
+  mission('missionResume', (id, more) => missions.resume(id, more)); mission('missionStop', id => missions.stop(id)); mission('missionAnswer', (id, t) => missions.answer(id, t)); mission('missionInstruct', (id, t) => missions.instruct(id, t))
+  mission('missionHide', id => { missions.hide(id); missionSel = null; missionSend() }); h('missionOpen', id => { missionSel = id ?? null; missionOpen = true; refresh(); missionSend(); missionUi.webContents.focus() })
   h('ask', askStart); h('askStop', () => askRun?.ctl.abort()); h('askClose', askClose); h('askConfirm', ok => askRun?.confirm?.resolve(!!ok)); h('askSize', n => { askH = Math.max(60, Math.min(Math.round(+n) || 150, 520)); layout() })
   h('assistantInfo', () => ({ hasKey: !!assistantCfgRaw().key, model: assistantCfg().model, canEncrypt: safeStorage.isEncryptionAvailable() }))
   h('assistantModel', m => { if (assistant.MODELS[m]) { assistantSave({ model: m }); push() } })
@@ -1242,6 +1292,10 @@ app.whenReady().then(async () => {
   h('gitRemove', id => { gitData = gitAccounts().filter(a => a.id !== id); store.save('git', gitData); gitState.items = gitState.items.filter(i => i.account !== id); delete gitState.errors[id]; gitRefresh() })
   h('gitOpen', url => { try { const u = new URL(url); if (gitAccounts().some(a => u.origin === new URL(a.host).origin)) newTab(url) } catch {} }) // only addresses of a connected host
   h('mcpInfo', () => ({ ...mcp.status(), token: settings.mcp ? mcpToken : null }))
+  const headlessInfo = async () => { const s = await headless.info(); return { ...s, claude: headless.claudeCommand(s.port, headless.token()), cli: headless.commandLine() } }
+  h('headlessInfo', headlessInfo)
+  h('headlessStart', async () => { const r = await headless.start(); return r.error ? { error: r.error } : headlessInfo() })
+  h('headlessStop', async () => { const r = await headless.stop(); return r.error ? { error: r.error } : headlessInfo() })
   h('mcpNewToken', async () => { mcpToken = mcp.newToken(); store.save('mcp', { token: mcpToken }); await mcpSync() }) // the old token stops working at once
   h('defaultBrowser', () => {
     for (const p of ['http', 'https']) process.defaultApp ? app.setAsDefaultProtocolClient(p, process.execPath, [path.resolve(__dirname)]) : app.setAsDefaultProtocolClient(p)
@@ -1300,12 +1354,12 @@ app.whenReady().then(async () => {
   // restore the previous session; only the active tab is loaded, the others wake up when selected
   nextId = Math.max(1, ...(saved.tabs || []).map(t => t.id + 1), ...(saved.folders || []).map(f => f.id + 1), ...downloads.map(d => d.id + 1), ...vault.map(v => v.id + 1))
   folders = saved.folders || []; archive = saved.archive || []; sidebar = saved.sidebar !== false; space = SPACES[saved.space] ? saved.space : 0
-  tabs = (saved.tabs || []).filter(t => SPACES[t.space]).map(t => ({ title: 'New tab', url: '', icon: null, muted: false, pinned: false, fav: false, folder: null, last: Date.now(), ...t, home: t.home ?? (t.pinned || t.folder ? t.url : undefined), view: null, loading: false, asleep: true, error: null }))
-  edge.setVisible(!sidebar); restored = true
+  tabs = (HEADLESS ? [] : saved.tabs || []).filter(t => SPACES[t.space]).map(t => ({ title: 'New tab', url: '', icon: null, muted: false, pinned: false, fav: false, folder: null, last: Date.now(), ...t, home: t.home ?? (t.pinned || t.folder ? t.url : undefined), view: null, loading: false, asleep: true, error: null }))
+  edge.setVisible(!sidebar); restored = true; missions.restore()
   tabs.length ? activate(byId(saved.active)?.id ?? tabs[0].id) : newTab()
   layout(); stack(); sweep(); setInterval(sweep, 60e3).unref()
   gitRefresh(); setInterval(gitRefresh, 5 * 60e3).unref()
-  if (!TEST && app.isPackaged) { const autoCheck = () => settings.autoUpdateCheck && checkUpdate(); setTimeout(autoCheck, 20e3).unref(); setInterval(autoCheck, 6 * 3600e3).unref() }
+  if (!TEST && !HEADLESS && app.isPackaged) { const autoCheck = () => settings.autoUpdateCheck && checkUpdate(); setTimeout(autoCheck, 20e3).unref(); setInterval(autoCheck, 6 * 3600e3).unref() }
   if (!app.isPackaged && !TEST) for (const ses of spaceSessions()) ses.serviceWorkers.on('console-message', (_, d) => console.log('extension worker:', d.level, d.message.slice(0, 300))) // dev: surface extension worker warnings and errors
   if (!app.isPackaged && !TEST) { // dev only: reload the UI when ui/* changes, restart when the main process or the page preload changes
     let timer
@@ -1313,13 +1367,17 @@ app.whenReady().then(async () => {
       if (!f || /node_modules|\.git|dist|build|selftest|assets/.test(f)) return
       clearTimeout(timer); timer = setTimeout(() => {
         console.log('dev: changed', f)
-        if (/^ui[\\/]/.test(f)) [ui, cmd, panel, find, edge, peekUi].forEach(v => v.webContents.reloadIgnoringCache())
+        if (/^ui[\\/]/.test(f)) [ui, cmd, panel, find, edge, peekUi, missionUi].forEach(v => v.webContents.reloadIgnoringCache())
         else if (/^(main|preload|tabpreload)\.js$|^lib[\\/]/.test(f)) { app.relaunch(); app.exit() }
       }, 250)
     })
   }
-  ready(); settings.mcp && mcpSync()
-  const first = urlArg(process.argv.slice(1)); if (first) openExternal(first)
+  ready(); settings.mcp && await mcpSync()
+  if (HEADLESS) { // the assistant can reach it, or it says why not and stops (the start command shows the log)
+    const st = mcp.status(); if (!st.running) { console.error('headless: the MCP server did not start:', st.error); return app.exit(1) }
+    headlessRun = headless.running({ port: st.port, version: app.getVersion(), quit: () => app.quit() }); console.log(`headless: ready on http://127.0.0.1:${st.port}/mcp`)
+  }
+  const first = !HEADLESS && urlArg(process.argv.slice(1)); if (first) openExternal(first)
 
   if (process.argv.includes('--motioncheck')) require('./scripts/motion-check')({ newTab, switchSpace, openCmd, closeCmd, ui: () => ui, cmd: () => cmd })
   if (process.argv.some(x => x === '--selftest' || x === '--selftest-local')) require('./selftest')({

@@ -38,13 +38,14 @@ module.exports = async (a, ok) => {
   }
   const js = (wc, code) => wc.executeJavaScript(code, true)
   const snap = async (v, n) => { fs.mkdirSync(shots, { recursive: true }); fs.writeFileSync(path.join(shots, n + '.png'), (await v.webContents.capturePage()).toPNG()) }
+  let tpSent = ''
   const server = http.createServer((q, r) => {
     const u = q.url.split('?')[0]
     if (u === '/file.bin') { r.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment; filename="data.bin"', 'Content-Length': 200000 }); return r.end(Buffer.alloc(200000, 7)) }
     if (u === '/pic.png') { r.writeHead(200, { 'Content-Type': 'image/png', 'Content-Disposition': 'attachment; filename="pic.png"' }); return r.end(PNG) }
     if (u === '/secret') { if (q.headers.authorization !== 'Basic ' + Buffer.from('mike:pw').toString('base64')) { r.writeHead(401, { 'WWW-Authenticate': 'Basic realm="Test area"' }); return r.end('no') } r.writeHead(200, { 'Content-Type': 'text/html' }); return r.end('<title>Welcome</title>welcome') }
     if (u === '/embed3p') { r.writeHead(200, { 'Content-Type': 'text/html' }); return r.end(`<title>Embed</title><img src="http://localhost:${server.address().port}/tpcookie">`) }
-    if (u === '/tpcookie') { r.writeHead(200, { 'Content-Type': 'image/png', 'Set-Cookie': 'tp=1; Path=/; SameSite=None; Secure' }); return r.end(PNG) } // what an embedded tracker sends
+    if (u === '/tpcookie') { tpSent = q.headers.cookie || ''; r.writeHead(200, { 'Content-Type': 'image/png', 'Set-Cookie': ['tp=1; Path=/; SameSite=None; Secure', 'tpp=1; Path=/; SameSite=None; Secure; Partitioned'] }); return r.end(PNG) } // what an embedded tracker sends, and a partitioned cookie (CHIPS) like Claude's artifacts use
     if (u === '/cookie') { r.writeHead(200, { 'Content-Type': 'text/html', 'Set-Cookie': 'who=someone; Path=/' }); return r.end('<title>Cookie set</title>set') }
     if (u === '/whoami') { r.writeHead(200, { 'Content-Type': 'text/html' }); return r.end(`<title>Who</title><p id=c>${q.headers.cookie || 'none'}</p>`) }
     r.writeHead(PAGES[u] ? 200 : 404, { 'Content-Type': 'text/html' }); r.end(PAGES[u] || '<title>404</title>')
@@ -52,7 +53,7 @@ module.exports = async (a, ok) => {
   await new Promise(r => server.listen(0, '127.0.0.1', r))
   const base = `http://127.0.0.1:${server.address().port}`
   const open = async (p, sp) => { const t = a.newTab(base + p, sp); await until(async () => t.view && t.title !== 'New tab' && !t.loading && t.url.startsWith(base)); return t }
-  const reset = () => { a.switchSpace(0); S.folders().slice().forEach(f => S.delFolder(f.id)); for (const t of [...a.tabs()]) a.closeTab(t.id) }
+  const reset = () => { a.switchSpace(0); S.folders().slice().forEach(f => S.delFolder(f.id)); for (const t of [...a.tabs()]) { t.pinned = false; a.closeTab(t.id) } } // closing a pinned tab only unloads it
   const uiN = sel => js(ui(), `document.querySelectorAll(${JSON.stringify(sel)}).length`)
   const section = async (name, fn) => { if (process.env.HELIARC_ONLY && !process.env.HELIARC_ONLY.split(',').some(w => name.includes(w))) return; try { await fn() } catch (e) { ok(name + ' (exception)', false, e.stack.split('\n').slice(0, 3).join(' | ')) } }
   reset(); await sleep(500)
@@ -194,7 +195,7 @@ module.exports = async (a, ok) => {
       ok('deleting a folder offers Undo', await uiN('#undo button') === 1 && ut.pinned && !ut.folder)
       await js(ui(), `document.querySelector('#undo button').click()`); await sleep(300)
       ok('Undo brings the folder back with its tabs', S.folders().some(f => f.id === uf) && ut.folder === uf && !ut.pinned && await uiN('#undo button') === 0, `folder=${ut.folder} pinned=${ut.pinned}`)
-      S.delFolder(uf); a.closeTab(ut.id) }
+      S.delFolder(uf); ut.pinned = false; a.closeTab(ut.id) }
     // two-finger swipe on a page = back / forward
     const nav = await open('/'), navUrl = () => nav.view.webContents.getURL()
     await js(nav.view.webContents, `location.href = '/second'`); await until(async () => navUrl().endsWith('/second'))
@@ -212,6 +213,8 @@ module.exports = async (a, ok) => {
     await ses0.cookies.remove('http://localhost:' + base.split(':')[2], 'tp').catch(() => {})
     const emb = await open('/embed3p'); await sleep(800)
     ok('a third-party cookie is not stored', (await ses0.cookies.get({ name: 'tp', domain: 'localhost' })).length === 0)
+    await js(emb.view.webContents, `fetch('http://localhost:${base.split(':')[2]}/tpcookie', { credentials: 'include', mode: 'no-cors' })`)
+    ok('a partitioned third-party cookie is kept and sent back to that embed (Claude artifacts need it)', tpSent === 'tpp=1', JSON.stringify(tpSent))
     ok('the page looks like a plain Chrome', !/Electron|Heliarc/.test(await js(emb.view.webContents, 'navigator.userAgent')), await js(emb.view.webContents, 'navigator.userAgent'))
     const inWorker = `new Promise(r => { const w = new Worker(URL.createObjectURL(new Blob(['postMessage([navigator.hardwareConcurrency, navigator.userAgentData.brands.map(b => b.brand).join(), navigator.languages.join(), navigator.userAgent].join("|"))']))); w.onmessage = e => r(e.data) })`, inPage = '[navigator.hardwareConcurrency, navigator.userAgentData.brands.map(b => b.brand).join(), navigator.languages.join(), navigator.userAgent].join("|")'
     ok('its workers describe the same browser as the page: hardware, brands, languages (anti-bot checks compare them)', await js(emb.view.webContents, inWorker) === await js(emb.view.webContents, inPage), await js(emb.view.webContents, inWorker))
@@ -569,7 +572,7 @@ module.exports = async (a, ok) => {
       ok('imported history is merged without duplicates', S.history().length === before + 2 && /Imported 0/.test(r2.text), r1.text + ' / ' + r2.text)
       const nf = S.folders().length, nt = a.tabs().length; S.addBookmarks(cbm, 'Chrome')
       ok('imported bookmarks become folders of sleeping tabs', S.folders().length === nf + 2 && a.tabs().length === nt + 3 && a.tabs().slice(-3).every(t => t.asleep && !t.view), S.folders().length + ' folders')
-      S.folders().filter(f => /Chrome|Imported/.test(f.name)).forEach(f => S.delFolder(f.id)); for (const t of [...a.tabs()].filter(t => /\.example\//.test(t.url) && t.asleep)) a.closeTab(t.id)
+      S.folders().filter(f => /Chrome|Imported/.test(f.name)).forEach(f => S.delFolder(f.id)); for (const t of [...a.tabs()].filter(t => /\.example\//.test(t.url) && t.asleep)) { t.pinned = false; a.closeTab(t.id) }
       fs.rmSync(dir, { recursive: true, force: true }) }
     // update check against a fake GitHub
     { const U = require('./lib/updates'), real = global.fetch, release = tag => { global.fetch = async () => ({ ok: true, json: async () => ({ tag_name: tag, html_url: 'https://example.com/release' }) }) }
@@ -619,6 +622,8 @@ module.exports = async (a, ok) => {
     a.go(base + '/late'); await until(async () => pinTab.url === base + '/late'); a.activate(t3.id); pinTab.last = Date.now() - 11 * 60e3; S.sweep(); await until(async () => pinTab.view.webContents.getURL() === home)
     ok('a pinned tab left alone for 10 minutes goes back to its pinned page', pinTab.url === home && pinTab.view.webContents.getURL() === home, pinTab.url)
     a.go(base + '/late'); await until(async () => a.cur().url === base + '/late'); S.sweep(); ok('a tab in front never jumps back', a.cur().url === base + '/late')
+    a.activate(pinTab.id); a.go(base + '/late'); await until(async () => pinTab.url === base + '/late'); a.closeTab(pinTab.id)
+    ok('closing a pinned tab unloads it but keeps it pinned, back on its pinned page', a.tabs().includes(pinTab) && pinTab.pinned && pinTab.asleep && pinTab.url === home && a.cur() !== pinTab, `pinned=${pinTab.pinned} asleep=${pinTab.asleep} url=${pinTab.url}`)
     S.openPanel('archive'); await sleep(600); ok('archive lists the tab', await js(panel(), `document.body.innerText.includes('Second page')`)); await snap(S.panel(), 'panel-archive')
     const count = a.tabs().length; await js(panel(), `document.querySelector('[data-a=restoreArchive]').click()`); await sleep(600)
     ok('archived tab restores', a.tabs().length === count + 1 && a.cur().url === base + '/second' && S.archive().length === n)
@@ -946,6 +951,10 @@ module.exports = async (a, ok) => {
     await call(c, 'close_tab', { tab: rc.id }); await call(c, 'switch_tab', { tab: fm.id })
     ok('organize_tab pins and unpins',!(await call(c, 'organize_tab', { tab: fm.id, action: 'pin' })).err && a.tabs().find(t => t.id === fm.id).pinned && !(await call(c, 'organize_tab', { tab: fm.id, action: 'unpin' })).err && !a.tabs().find(t => t.id === fm.id).pinned)
     ok('organize_tab puts a tab in a folder, created if missing', !(await call(c, 'organize_tab', { tab: fm.id, action: 'move_to_folder', arg: 'Reading' })).err && S.folders().some(f => f.name === 'Reading' && f.id === a.tabs().find(t => t.id === fm.id).folder))
+    { const rf = JSON.parse((await call(c, 'list_folders')).text).find(f => f.name === 'Reading')
+      ok('list_folders and list_tabs show the folder', rf?.tabs === 1 && JSON.parse((await call(c, 'list_tabs')).text).find(t => t.id === fm.id)?.folder === 'Reading', JSON.stringify(rf))
+      ok('organize_folder renames a folder', !(await call(c, 'organize_folder', { folder: rf.id, action: 'rename', arg: 'UI & motion' })).err && S.folders().find(f => f.id === rf.id)?.name === 'UI & motion' && (await call(c, 'organize_folder', { folder: 99999, action: 'rename', arg: 'x' })).err)
+      ok('organize_folder deletes a folder, its tab kept', !(await call(c, 'organize_folder', { folder: rf.id, action: 'delete' })).err && !S.folders().some(f => f.id === rf.id) && a.tabs().some(t => t.id === fm.id && !t.folder)) }
     ok('organize_tab moves a tab to another space', !(await call(c, 'organize_tab', { tab: fm.id, action: 'move_to_space', arg: 'Work' })).err && a.tabs().find(t => t.id === fm.id).space === 1 && (await call(c, 'organize_tab', { tab: fm.id, action: 'move_to_space', arg: 'Private' })).err)
     const x2 = JSON.parse((await call(c, 'open_tab', { url: base + '/second' })).text)
     ok('organize_tab sleeps a tab that is not in front, not the one in front', !(await call(c, 'organize_tab', { tab: fm.id, action: 'sleep' })).err && a.tabs().find(t => t.id === fm.id).asleep && (await call(c, 'organize_tab', { tab: x2.id, action: 'sleep' })).err)

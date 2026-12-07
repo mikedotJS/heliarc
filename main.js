@@ -371,7 +371,7 @@ function userClose(id) { // the page may refuse to close ("Leave site?"), so it 
 }
 function closeTab(id) {
   const t = byId(id); if (!t) return
-  if (t.folder && !SPACES[t.space].private) { if (split?.includes(id)) split = null; sleep(id, true); rehome(t) } else { removeTab(t); if (t.url && !SPACES[t.space].private) closed = [{ url: t.url, space: t.space }, ...closed].slice(0, 25) } // a tab in a folder is a saved link, as in Arc: closing it frees the page, the link stays in its folder
+  if ((t.folder || t.pinned) && !SPACES[t.space].private) { if (split?.includes(id)) split = null; sleep(id, true); rehome(t) } else { removeTab(t); if (t.url && !SPACES[t.space].private) closed = [{ url: t.url, space: t.space }, ...closed].slice(0, 25) } // a tab in a folder is a saved link, as in Arc: closing it frees the page, the link stays in its folder
   if (active === id) closeFind() // the next tab is not 'leaving' this one (activate() looks at the tab in front, now gone)
   if (SPACES[t.space].private && !tabs.some(x => x.space === t.space)) { if (peek?.space === t.space) closePeek(); downloads.forEach(d => d.private && dls.get(d.id)?.cancel()); downloads = downloads.filter(d => !d.private); folders = folders.filter(f => f.space !== t.space); wipe(session.fromPartition(SPACES[t.space].partition)); space === t.space ? switchSpace(0) : refresh(); return }
   if (active !== id) { refresh(); return }
@@ -936,7 +936,14 @@ const urlArg = argv => { for (const a of argv) { const u = /^https?:\/\//i.test(
 const mcpSecrets = new Set() // sites whose cookies the user let an AI assistant read, until Heliarc quits
 const mcpHost = {
   version: app.getVersion(),
-  tabs: () => tabs.filter(t => !SPACES[t.space].private).map(t => ({ id: t.id, title: t.title, url: t.url, space: SPACES[t.space].name, active: t.id === active, pinned: t.pinned, loading: t.loading, asleep: t.asleep, error: t.error, ...(t.notice && { notice: t.notice }) })),
+  tabs: () => tabs.filter(t => !SPACES[t.space].private).map(t => ({ id: t.id, title: t.title, url: t.url, space: SPACES[t.space].name, active: t.id === active, pinned: t.pinned, loading: t.loading, asleep: t.asleep, error: t.error, ...(t.folder && { folder: folders.find(f => f.id === t.folder)?.name }), ...(t.notice && { notice: t.notice }) })),
+  folders: () => folders.filter(f => !SPACES[f.space]?.private).map(f => ({ id: f.id, name: f.name, space: SPACES[f.space].name, tabs: tabs.filter(t => t.folder === f.id).length })),
+  folder: (fid, action, name) => { // rename or delete a folder of the sidebar (deleting keeps its tabs, pinned, with Undo)
+    const f = folders.find(x => x.id === fid && !SPACES[x.space]?.private); if (!f) return 'No such folder. Use list_folders.'
+    if (action === 'delete') return void delFolder(fid)
+    if (!name?.trim()) return 'Give the new name'
+    f.name = name.trim().slice(0, 40); push()
+  },
   spaces: () => SPACES.filter(s => !s.private).map(s => s.name),
   page: id => { const t = byId(id); return t?.view && isShown(id) ? t.view.webContents : null },
   awake: id => { const t = byId(id); return t?.view && !SPACES[t.space].private ? t.view.webContents : null }, // DevTools tools: a tab awake, in front or not

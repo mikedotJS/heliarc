@@ -38,7 +38,7 @@ const SIDEBAR = 262, GAP = 8, EDGE = 6, PEEKBAR = 44, LITTLEBAR = 44
 const ICON = path.join(__dirname, 'assets', process.platform === 'darwin' ? 'icon-mac.png' : 'icon.png') // the Mac icon already carries its own rounded-square shape
 const SYSTEM = require('url').pathToFileURL(path.join(__dirname, 'ui', 'system.html')).href // the screen for a page that can't load, an offline browser, a crashed tab, an invalid certificate
 const UI = require('url').pathToFileURL(path.join(__dirname, 'ui')).href + '/' // Heliarc's own screens; other file: pages are the user's
-const NEWTAB = 'file://' + path.join(__dirname, 'ui', 'newtab.html').replace(/\\/g, '/')
+const NEWTAB = require('url').pathToFileURL(path.join(__dirname, 'ui', 'newtab.html')).href
 const TABPRELOAD = path.join(__dirname, 'tabpreload.js')
 const SPACES = [ // each space has its own browser profile (cookies, logins, extensions), or shares Home's (shared: true), as Arc's spaces share a profile
   { name: 'Home', icon: 'house', c1: '#5b4bff', c2: '#c04bff', partition: 'persist:main' },
@@ -50,7 +50,7 @@ const PRIVATE = SPACES.findIndex(s => s.private)
 for (const s of SPACES) s.own = s.partition // the space's own profile, kept on disk while it shares Home's
 const shareSpace = (sp, shared) => { sp.shared = !!shared && sp !== SPACES[0] && !sp.private; sp.partition = sp.shared ? SPACES[0].own : sp.own }
 const ZOOMS = [.25, .33, .5, .67, .75, .8, .9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5]
-const DEFAULTS = { archiveHours: 12, routes: [], blockedSites: [], blockSchedules: {}, blockPauses: {}, shortcuts: {}, autoPip: true, skipSponsors: true, littleExternal: true, pwNever: [], adblockOff: [], cookiesOk: [], fingerprintOff: [], webrtcOff: [], sitePerms: {}, spaces: {}, sidebarSide: 'left', autoUpdateCheck: true, clearOnQuit: false, adblockList: 'adsTrackers', antiAdblock: true, extPrivacy: {}, searchEngine: 'brave', bangs: [], blockThirdPartyCookies: true, httpsOnly: true, webrtcProtect: true, fingerprint: true, mcp: false, assistant: false, baitYoutube: false, baitReddit: false, baitX: false }
+const DEFAULTS = { archiveHours: 12, routes: [], blockedSites: [], blockSchedules: {}, blockPauses: {}, shortcuts: {}, autoPip: true, skipSponsors: true, littleExternal: true, pwNever: [], adblockOff: [], cookiesOk: [], fingerprintOff: [], webrtcOff: [], sitePerms: {}, spaces: {}, sidebarSide: 'left', autoUpdateCheck: true, clearOnQuit: false, adblockList: 'adsTrackers', antiAdblock: true, extPrivacy: {}, searchEngine: 'brave', bangs: [], blockThirdPartyCookies: true, httpsOnly: true, webrtcProtect: true, fingerprint: true, mcp: false, assistant: false, baitYoutube: false, baitReddit: false, baitX: false, homeWidgets: [{ id: 'focus' }, { id: 'protection' }, { id: 'downloads', wide: true }] }
 // Picture-in-picture for the biggest playing, unmuted video (needs a user gesture, which executeJavaScript can claim)
 const PIP_ON = `(async () => { const v = [...document.querySelectorAll('video')].filter(v => !v.paused && !v.ended && !v.muted && v.readyState > 2 && v.videoWidth && !v.disablePictureInPicture).sort((a, b) => b.videoWidth * b.videoHeight - a.videoWidth * a.videoHeight)[0]; if (!v || document.pictureInPictureElement) return false; await v.requestPictureInPicture(); return true })()`
 const PIP_OFF = `document.pictureInPictureElement && document.exitPictureInPicture()`
@@ -88,7 +88,7 @@ const push = () => {
   const s = {
     active: listed(active) ? active : null, space, spaces: SPACES, copied, undoFolder: undoFolder?.f.name ?? null, update, updater, version: app.getVersion(), blocked, blockerState, adHost: privacy.host(c?.url || ''), blocksOn: privacy.activeBlocks(settings), blocksLocked: settings.blockedSites.filter(blockLocked), siteOff: Object.values(SITE_OFF).filter(f => settings[f].includes(privacy.host(c?.url || ''))).length, canBack: nav?.canGoBack() ?? false, canFwd: nav?.canGoForward() ?? false,
     askReady: !!assistantCfgRaw().key, git: gitPublic(), missions: missions?.summary() ?? [], missionOpen: missionShown(),
-    sidebar, split: split?.every(listed) ? split : null, folders, archive: archive.slice(0, 200), downloads: downloads.filter(d => !d.private || space === PRIVATE).slice(0, 50), settings, engines: Object.fromEntries(Object.entries(bangs.ENGINES).map(([k, v]) => [k, v[0]])), permLabels: { camera: 'Camera', microphone: 'Microphone', geolocation: 'Location', notifications: 'Notifications', 'clipboard-read': 'Clipboard', midi: 'MIDI devices', midiSysex: 'MIDI devices (system exclusive)', fileSystem: 'Files' }, lists: Object.fromEntries(Object.entries(LISTS).map(([k, v]) => [k, v[0]])), keys: keys.resolve(settings.shortcuts),
+    sidebar, split: split?.every(listed) ? split : null, folders, archive: archive.slice(0, 200), downloads: downloads.filter(d => !d.private || space === PRIVATE).slice(0, 50), settings, engines: Object.fromEntries(Object.entries(bangs.ENGINES).map(([k, v]) => [k, v[0]])), permLabels: { camera: 'Camera', microphone: 'Microphone', geolocation: 'Location', notifications: 'Notifications', 'clipboard-read': 'Clipboard', midi: 'MIDI devices', midiSysex: 'MIDI devices (system exclusive)', fileSystem: 'Files', assistantScript: 'Assistant scripts' }, lists: Object.fromEntries(Object.entries(LISTS).map(([k, v]) => [k, v[0]])), keys: keys.resolve(settings.shortcuts),
     labels: Object.fromEntries(Object.entries(keys.ACTIONS).map(([a, [l]]) => [a, l])), canSavePw: safeStorage.isEncryptionAvailable(),
     media: listed(mediaTab) ? { id: mediaTab, playing: !!byId(mediaTab).playing } : null,
     pw: pwPending && { tab: pwPending.tab, origin: pwPending.origin, user: pwPending.user, update: pwPending.update },
@@ -371,7 +371,7 @@ function userClose(id) { // the page may refuse to close ("Leave site?"), so it 
 }
 function closeTab(id) {
   const t = byId(id); if (!t) return
-  if ((t.folder || t.pinned) && !SPACES[t.space].private) { if (split?.includes(id)) split = null; sleep(id, true); rehome(t) } else { removeTab(t); if (t.url && !SPACES[t.space].private) closed = [{ url: t.url, space: t.space }, ...closed].slice(0, 25) } // a tab in a folder is a saved link, as in Arc: closing it frees the page, the link stays in its folder
+  if ((t.folder || t.pinned) && !SPACES[t.space].private) { if (split?.includes(id)) split = null; sleep(id, true); rehome(t) } else { removeTab(t); if (t.url && !SPACES[t.space].private) closed = [{ url: t.url, space: t.space, title: t.title, icon: t.icon, at: Date.now() }, ...closed].slice(0, 25) } // a tab in a folder is a saved link, as in Arc: closing it frees the page, the link stays in its folder
   if (active === id) closeFind() // the next tab is not 'leaving' this one (activate() looks at the tab in front, now gone)
   if (SPACES[t.space].private && !tabs.some(x => x.space === t.space)) { if (peek?.space === t.space) closePeek(); downloads.forEach(d => d.private && dls.get(d.id)?.cancel()); downloads = downloads.filter(d => !d.private); folders = folders.filter(f => f.space !== t.space); wipe(session.fromPartition(SPACES[t.space].partition)); space === t.space ? switchSpace(0) : refresh(); return }
   if (active !== id) { refresh(); return }
@@ -732,7 +732,7 @@ function setupSession(ses) {
   })
 }
 // ---- site permissions ----
-const PERMS = { camera: 'use your camera', microphone: 'use your microphone', geolocation: 'use your location', notifications: 'show notifications', 'clipboard-read': 'read your clipboard', midi: 'use your MIDI devices', midiSysex: 'fully control your MIDI devices', fileSystem: 'read and write the files or folders you picked' }
+const PERMS = { camera: 'use your camera', microphone: 'use your microphone', geolocation: 'use your location', notifications: 'show notifications', 'clipboard-read': 'read your clipboard', midi: 'use your MIDI devices', midiSysex: 'fully control your MIDI devices', fileSystem: 'read and write the files or folders you picked', assistantScript: 'let the assistant run scripts' } // assistantScript: never asked by a page, only remembered by the assistant's "Always allow"
 // what Chrome grants without asking (a video's fullscreen button, copy buttons, keeping the screen awake, DRM players…); everything else not in PERMS is refused
 const SILENT = new Set(['hid', 'usb', 'serial', /* these three: the device picker is the question */ 'fullscreen', 'clipboard-sanitized-write', 'screen-wake-lock', 'pointerLock', 'sensors', 'mediaKeySystem', 'persistent-storage', 'background-sync', 'speaker-selection'])
 const OPEN_BLOCKED = new Set(['file', 'javascript', 'data', 'vbscript', 'ms-msdt', 'search-ms']) // links that run code or open local files are never handed to another app
@@ -791,6 +791,54 @@ app.on('certificate-error', (e, wc, url, error, cert, cb) => {
   askedCerts.get(host).then(cb)
 })
 ipcMain.on('headless:dialog', (e, what) => HEADLESS && refuse(e.sender, what))
+const mediaToggle = () => byId(mediaTab)?.view?.webContents.executeJavaScript(MEDIA_TOGGLE, true).then(p => { byId(mediaTab).playing = p; push() }).catch(() => {})
+const MEDIA_TIME = `(() => { const m = [...document.querySelectorAll('video,audio')].find(x => x.currentTime > 0 && isFinite(x.duration)); return m ? [m.currentTime, m.duration] : null })()`
+// ads and trackers blocked today, per hour and per site, for the Home page's Protection widget; on disk so a restart keeps the day. Private tabs count, their sites are not kept
+let blockStats = null
+const todayStats = () => { blockStats ??= store.load('blockStats', {}); const day = new Date().toDateString(); if (blockStats.day !== day) blockStats = { day, hours: Array(24).fill(0), sites: {} }; return blockStats }
+function countBlock(r) {
+  const s = todayStats(), t = tabOf(webContents.fromId(r?._originalRequestDetails?.webContentsId ?? -1)), site = (t?.url && privacy.host(t.url)) || r?.sourceDomain
+  s.hours[new Date().getHours()]++; if (site && !(t && SPACES[t.space].private)) s.sites[site] = (s.sites[site] || 0) + 1
+  store.save('blockStats', s)
+}
+// the Home page's widgets: what each one shows (only those the user put on the page)
+const WIDGETS = ['focus', 'protection', 'downloads', 'reviews', 'playing', 'folder']
+async function widgetData(t) {
+  const on = new Set(settings.homeWidgets.map(w => w.id)), now = Date.now(), hhmm = x => new Date(x).toTimeString().slice(0, 5), d = {}
+  if (on.has('focus')) { const act = privacy.activeBlocks(settings); d.focus = { on: act.length, sites: settings.blockedSites.map(e => ({ site: e, state: settings.blockPauses[e] > now ? `paused until ${hhmm(settings.blockPauses[e])}` : !act.includes(e) ? 'off now' : settings.blockSchedules[e] ? `until ${settings.blockSchedules[e].to}` : 'all day' })) } }
+  if (on.has('protection')) { const s = todayStats(), top = Object.entries(s.sites).sort((a, b) => b[1] - a[1])[0]; d.protection = { state: blockerState, hours: s.hours, top: top ? { site: top[0], n: top[1] } : null } }
+  if (on.has('downloads')) d.downloads = downloads.filter(x => !x.private).slice(0, 3).map(({ id, name, state, received, total, at }) => ({ id, name, state, received, total, at }))
+  if (on.has('reviews')) { const g = gitPublic(); d.reviews = { connected: g.accounts.length > 0, loading: g.loading, error: g.accounts.find(a => a.error)?.error ?? null, items: g.items.filter(i => i.kind === 'review').slice(0, 4).map(({ title, repo, url, at, ci }) => ({ title, repo, url, at, ci })) } }
+  if (on.has('playing')) { const m = byId(mediaTab); d.playing = m && !SPACES[m.space].private ? { title: m.title, url: m.url, icon: m.icon, playing: !!m.playing, muted: !!m.muted, space: SPACES[m.space].name, time: await m.view?.webContents.executeJavaScript(MEDIA_TIME, true).catch(() => null) ?? null } : null }
+  if (on.has('folder')) { // the folder the user picked for the widget, and the ones they could pick (not the Private space's)
+    const fid = settings.homeWidgets.find(w => w.id === 'folder').folder, f = folders.find(x => x.id === fid && !SPACES[x.space].private), links = f ? tabs.filter(x => x.folder === f.id) : []
+    d.folder = { choices: folders.filter(x => !SPACES[x.space].private).map(x => ({ id: x.id, name: x.name, space: SPACES[x.space].name })), chosen: f ? { id: f.id, name: f.name, count: links.length, links: links.slice(0, 4).map(({ id, title, url, icon }) => ({ id, title, url, icon })) } : null }
+  }
+  return d
+}
+const HOME_ACT = { // the widgets' buttons
+  focusPause: () => privacy.activeBlocks(settings).forEach(pauseBlock), settings: () => openPanel('settings'), downloads: () => openPanel('downloads'),
+  dlToggle: id => { const i = dls.get(id), d = downloads.find(x => x.id === id); if (!i || !d) return; i.isPaused() ? i.resume() : i.pause(); d.state = i.isPaused() ? 'paused' : 'progressing'; push() },
+  dlShow: id => { const d = downloads.find(x => x.id === id && !x.private); d && shell.showItemInFolder(d.path) },
+  review: url => { if (gitState.items.some(i => i.url === url)) newTab(url) }, gitRetry: () => gitRefresh(true),
+  mediaToggle, mediaMute: () => mediaTab && mute(mediaTab), mediaGo: () => mediaTab && activate(mediaTab),
+  read: id => { if (byId(id)?.folder) activate(id) },
+}
+// the Home page (ui/newtab.html, what an empty tab shows): its space's closed tabs and running mission, and its buttons. Only that page, in the tab in front, may ask
+const homeTab = e => { const t = tabOf(e.sender); return t && t === cur() && e.senderFrame?.url.startsWith(NEWTAB) ? t : null }
+const homeClosed = t => closed.filter(c => c.space === t.space)
+ipcMain.handle('home:get', async e => { const t = tabOf(e.sender); if (!t || !e.senderFrame?.url.startsWith(NEWTAB)) return null; const k = keys.resolve(settings.shortcuts)
+  return { space: SPACES[t.space].name, closed: homeClosed(t).map(({ url, title, icon, at }) => ({ url, title, icon, at })), missions: SPACES[t.space].private ? [] : (missions?.summary() ?? []).filter(m => ['run', 'needs', 'paused'].includes(m.status)), keys: { reopen: k.reopenTab, edit: k.editAddress }, widgets: settings.homeWidgets.filter(w => WIDGETS.includes(w.id)), w: await widgetData(t) } }) // a widget this version doesn't know is left out
+ipcMain.handle('home:act', (e, k, a) => { if (homeTab(e) && Object.hasOwn(HOME_ACT, k)) HOME_ACT[k](a) })
+ipcMain.handle('home:widgets', (e, list) => { // the user's order, sizes and choice of widgets (null: back to the default)
+  if (!homeTab(e)) return
+  settings.homeWidgets = (list === null ? DEFAULTS.homeWidgets : Array.isArray(list) ? list : []).filter((w, i, a) => WIDGETS.includes(w?.id) && a.findIndex(x => x?.id === w.id) === i).map(w => ({ id: w.id, ...(w.wide && { wide: true }), ...(w.id === 'folder' && Number.isInteger(w.folder) && { folder: w.folder }) })); push(); return settings.homeWidgets
+})
+ipcMain.handle('home:open', (e, i) => { const t = homeTab(e), c = t && homeClosed(t)[i]; if (!c) return; closed = closed.filter(x => x !== c); go(c.url) })
+ipcMain.handle('home:go', (e, text) => { if (homeTab(e) && String(text || '').trim()) go(String(text).trim()) })
+ipcMain.handle('home:ask', (e, q) => { if (homeTab(e)) askStart(q) })
+ipcMain.handle('home:history', e => { if (homeTab(e)) openPanel('history') })
+ipcMain.handle('home:mission', (e, id) => { if (homeTab(e)) showMission(id) })
 ipcMain.handle('sys:trust', e => { // "Continue anyway" on the invalid-certificate screen
   const t = ownerOf(e.sender)
   if (!t || t.sys?.kind !== 'cert' || !e.senderFrame?.url.startsWith(SYSTEM)) return
@@ -866,7 +914,7 @@ async function loadBlocker() { // (re)loads the filter lists picked in Settings,
     const b = await ElectronBlocker.fromLists(fetch, [...blockerLib[LISTS[want]?.[1] || LISTS.adsTrackers[1]], ...(settings.antiAdblock ? [ANTI_ADBLOCK] : [])])
     if (seq < blockerSeq) return // a newer pick already finished first: this older load must not replace it
     blockerSeq = seq
-    b.on('request-blocked', () => { blocked++; pushSoon() })
+    b.on('request-blocked', r => { blocked++; countBlock(r); pushSoon() })
     const cosmetics = b.getCosmeticsFilters.bind(b) // ChatGPT's and TF1+'s own filters stub out fetch calls, and the page then answers "Content failed to load" / "Nous éprouvons des difficultés à lancer cette vidéo": keep their ad hiding, drop the injected scripts
     b.getCosmeticsFilters = p => /(^|\.)(chatgpt|openai)\.com$/.test(p.hostname) ? { ...cosmetics(p), scripts: [] } : cosmetics(p)
     const cosmetic = '@ghostery/adblocker/' // its cosmetic-filter handlers are global: ours skip the sites where ads are allowed
@@ -1030,8 +1078,9 @@ async function gitAdd({ id, kind, host, token }) { // the token is checked again
 const askSend = () => { if (!askUi || askUi.webContents.isDestroyed()) return; const { ctl, confirm, ...r } = askRun || {}; askUi.webContents.send('ask', askRun && { ...r, confirm: confirm && { label: confirm.label, site: confirm.site, what: confirm.what } }); layout() } // only what the card shows: a function (ctl, confirm.resolve) cannot cross to the screen
 const askEnd = patch => { if (!askRun || askRun.status === 'done' || askRun.status === 'error') return; Object.assign(askRun, { confirm: null }, patch); askSend() }
 function askConfirm({ label, site, what }) { // the click would send, pay, delete or publish: nothing happens until the user says so (no answer in 2 minutes = no)
+  const saved = what === 'script' && settings.sitePerms[site]?.assistantScript; if (typeof saved === 'boolean') return Promise.resolve(saved) // "Always allow" scripts on this site, or Block / Ask again set in Settings, site permissions
   return new Promise(resolve => {
-    const done = ok => { clearTimeout(timer); if (askRun?.confirm?.resolve === done) { askRun.confirm = null; askRun.status = 'run'; askSend() } resolve(ok) }
+    const done = ok => { clearTimeout(timer); if (ok === 'always') { (settings.sitePerms[site] ??= {}).assistantScript = true; push() } if (askRun?.confirm?.resolve === done) { askRun.confirm = null; askRun.status = 'run'; askSend() } resolve(!!ok) }
     const timer = setTimeout(() => done(false), 120000)
     askRun.confirm = { label, site, what, resolve: done }; askRun.status = 'confirm'; askSend()
   })
@@ -1066,6 +1115,7 @@ const askClose = () => { if (askRun?.status === 'run' || askRun?.status === 'con
 // Same browser tools as "Ask Heliarc", in-process; "always accept" answers the clicks itself, except paying, ordering or deleting an account.
 let missions = null, missionOpen = false, missionSel = null
 const missionShown = () => missionOpen && !!missionUi && !fsTab
+const showMission = id => { missionSel = id ?? null; missionOpen = true; refresh(); missionSend(); missionUi.webContents.focus() }
 const missionSend = () => { if (missionUi && !missionUi.webContents.isDestroyed()) missionUi.webContents.send('missions', { list: missions.list(), sel: missionSel }) }
 function missionsInit() {
   missions = require('./lib/mission').create({
@@ -1088,7 +1138,7 @@ function missionNew(goal) { // from the command bar: the launch form opens with 
 let ready
 const whenReady = new Promise(r => { ready = r })
 app.setName('Heliarc')
-app.commandLine.appendSwitch('disable-features', 'Prerender2,NoStatePrefetch,NetworkPrediction') // no speculative page loading
+app.commandLine.appendSwitch('disable-features', 'Prerender2,NoStatePrefetch,NetworkPrediction,FedCm') // no speculative page loading; no FedCM: Electron has no account chooser to show, so "Sign in with Google" did nothing. Without it Google opens its usual sign-in window
 const gotLock = TEST || app.requestSingleInstanceLock()
 if (!gotLock) app.quit()
 const toUser = u => { const [exe, args] = [process.execPath, app.isPackaged ? [] : [app.getAppPath()]]; require('child_process').spawn(exe, [...args, u], { detached: true, stdio: 'ignore' }).unref() } // headless: a link meant for the user goes to the user's Heliarc
@@ -1116,6 +1166,8 @@ app.whenReady().then(async () => {
   for (const [i, o] of Object.entries(settings.spaces)) if (SPACES[i] && !SPACES[i].private) { Object.assign(SPACES[i], o); shareSpace(SPACES[i], o.shared) } history = store.load('history', []); vault = store.load('vault', []); profile = store.load('profile', {})
   downloads = store.load('downloads', []).map(d => d.state === 'progressing' || d.state === 'paused' ? { ...d, state: 'interrupted' } : d)
   win = new BaseWindow({ width: 1280, height: HEADLESS ? 800 : 820, show: !HEADLESS, title: 'Heliarc', icon: ICON, backgroundColor: '#2a2a33', ...(HEADLESS ? HIDDEN : process.platform === 'darwin' && { titleBarStyle: 'hidden', trafficLightPosition: { x: 16, y: 16 } }) })
+  const MAC = process.platform === 'darwin' // Electron's default menu: the same, except Cmd+W. Its "Close Window" took the keys whenever no page had the focus (Cmd+W pressed fast, the next tab not focused yet) and closed Heliarc
+  Menu.setApplicationMenu(Menu.buildFromTemplate([...(MAC ? [{ role: 'appMenu' }] : []), { role: 'fileMenu', submenu: [{ label: 'Close Tab', accelerator: 'CmdOrCtrl+W', click: (_, w) => w && w !== win ? w.close() : RUN.closeTab() }, MAC ? { role: 'close', accelerator: 'CmdOrCtrl+Shift+W' } : { role: 'quit' }] }, { role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu', submenu: [{ role: 'minimize' }, { role: 'zoom' }, ...(MAC ? [{ type: 'separator' }, { role: 'front' }] : [])] }]))
   if (HEADLESS) { win.setIgnoreMouseEvents(true); win.showInactive() } // a hidden window draws nothing (no click, no screenshot): this one is shown, but fully transparent, never in front, never focused, and lets the mouse through
   const prefs = { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true }
   const overlay = (file, visible = false) => {
@@ -1161,7 +1213,7 @@ app.whenReady().then(async () => {
   h('findClose', closeFind); h('comboOf', keys.combo)
   h('peekToTab', () => { if (!peek) return; const u = realUrl(peek.view.webContents, peek), sp = peek.space; closePeek(); newTab(u, sp) }); h('peekClose', closePeek)
   h('littleToMain', moveLittle)
-  h('mediaToggle', () => byId(mediaTab)?.view?.webContents.executeJavaScript(MEDIA_TOGGLE, true).then(p => { byId(mediaTab).playing = p; push() }).catch(() => {}))
+  h('mediaToggle', mediaToggle)
   h('mediaGo', () => mediaTab && activate(mediaTab))
   // library
   h('restoreArchive', i => { const a = archive.splice(i, 1)[0]; if (a) newTab(a.url, a.space); push() })
@@ -1275,8 +1327,8 @@ app.whenReady().then(async () => {
   h('missionReady', missionSend); h('missionClose', () => { missionOpen = false; refresh(); cur()?.view?.webContents.focus() }); h('missionNew', missionNew)
   mission('missionShow', () => missionSend()); mission('missionRedraft', id => missions.redraft(id)); mission('missionStart', (id, o) => missions.start(id, o)); mission('missionPause', id => missions.pause(id))
   mission('missionResume', (id, more) => missions.resume(id, more)); mission('missionStop', id => missions.stop(id)); mission('missionAnswer', (id, t) => missions.answer(id, t)); mission('missionInstruct', (id, t) => missions.instruct(id, t))
-  mission('missionHide', id => { missions.hide(id); missionSel = null; missionSend() }); h('missionOpen', id => { missionSel = id ?? null; missionOpen = true; refresh(); missionSend(); missionUi.webContents.focus() })
-  h('ask', askStart); h('askStop', () => askRun?.ctl.abort()); h('askClose', askClose); h('askConfirm', ok => askRun?.confirm?.resolve(!!ok)); h('askSize', n => { askH = Math.max(60, Math.min(Math.round(+n) || 150, 520)); layout() })
+  mission('missionHide', id => { missions.hide(id); missionSel = null; missionSend() }); h('missionOpen', showMission)
+  h('ask', askStart); h('askStop', () => askRun?.ctl.abort()); h('askClose', askClose); h('askConfirm', ok => askRun?.confirm?.resolve(ok === 'always' && askRun.confirm.what === 'script' ? 'always' : !!ok)); h('askSize', n => { askH = Math.max(60, Math.min(Math.round(+n) || 150, 520)); layout() })
   h('assistantInfo', () => ({ hasKey: !!assistantCfgRaw().key, model: assistantCfg().model, canEncrypt: safeStorage.isEncryptionAvailable() }))
   h('assistantModel', m => { if (assistant.MODELS[m]) { assistantSave({ model: m }); push() } })
   h('assistantRemoveKey', () => { assistantSave({ key: null }); push() })

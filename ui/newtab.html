@@ -1,14 +1,214 @@
-<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="script-src file: 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'"><title>New tab</title><link rel="stylesheet" href="common.css">
+<!doctype html><html class="ds-auto"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="script-src file: 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'"><title>New tab</title><link rel="stylesheet" href="common.css">
+<!-- Home: what an empty tab shows. The space's closed tabs (the main object), a running mission, a field to search or ask, and the widgets the user picked (Customize).
+     Design system only: tokens.css and components.css (ds-btn, ds-card, ds-empty), the field mirrors the command bar. -->
 <style>
-  body { margin: 0; height: 100vh; display: grid; place-content: center; text-align: center; background: var(--bg); color: var(--fg); font: var(--fs-lg) system-ui, sans-serif }
-  h1 { font-size: var(--fs-display); font-weight: 300; letter-spacing: .1em } p { color: var(--dim); margin-top: 14px; line-height: 1.8 }
-  code { background: var(--hover); padding: 2px 6px; border-radius: var(--r-sm) }
+  body { height: 100vh; overflow: auto; scrollbar-width: thin; font-size: var(--fs-lg); padding: clamp(48px, 12vh, 120px) var(--space-5) var(--space-6); display: flex; justify-content: center }
+  .ic { flex: none; display: block }
+  .col { width: min(600px, 100%) }
+  .date { font-size: var(--fs-md); color: var(--dim) }
+  h1 { margin-top: var(--space-1); font-size: var(--fs-display); line-height: 1.2; font-weight: 600; letter-spacing: -.02em }
+
+  .field { margin-top: var(--space-4); display: flex; align-items: center; gap: var(--space-3); height: 56px; padding: 0 var(--space-2) 0 var(--space-3); background: var(--panel); border-radius: var(--r-lg); box-shadow: var(--shadow-2); color: var(--dim) }
+  .field:focus-within { outline: 2px solid var(--acc); outline-offset: 2px }
+  .field input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: none; color: var(--fg); font: var(--fs-xl) system-ui, sans-serif; user-select: text }
+  .field input::placeholder { color: var(--dim) }
+  .hint { font-size: var(--fs-xs); color: var(--dim); flex: none }
+
+  .ds-card.mission { margin-top: var(--space-3); display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3) }
+  .lead { width: 20px; height: 20px; display: grid; place-items: center; flex: none } .live { width: 8px; height: 8px; border-radius: 50%; background: var(--ok) } .live.needs { background: var(--warn) } .live.paused { background: var(--dim) }
+  .what { flex: 1; min-width: 0 } .what b { display: block; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis } .what small { display: block; font-size: var(--fs-sm); color: var(--dim) }
+  .bar { width: 80px; height: 4px; border-radius: var(--r-xs); background: var(--hover); overflow: hidden; flex: none } .bar i { display: block; height: 100%; background: var(--acc) }
+
+  .head { margin-top: var(--space-6); display: flex; align-items: center; justify-content: space-between }
+  h2 { font-size: var(--fs-base); font-weight: 600 }
+  .head .ds-btn { margin-right: calc(-1 * var(--space-2)) }
+  .log { margin-top: var(--space-2) }
+  .when { display: flex; align-items: center; gap: var(--space-2); height: 32px; font-size: var(--fs-xs); font-weight: 600; color: var(--dim) } .when::after { content: ''; flex: 1; height: 1px; background: var(--line) }
+  .row { display: flex; align-items: center; gap: var(--space-3); width: calc(100% + 2 * var(--space-2)); height: 40px; padding: 0 var(--space-2); margin: 0 calc(-1 * var(--space-2)); border-radius: var(--r-md); white-space: nowrap; text-align: left; font-size: var(--fs-lg) }
+  .row:first-of-type.top { background: var(--sel) } .row:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px }
+  .row img, .row .ph { width: 16px; height: 16px; flex: none; border-radius: var(--r-sm) } .row .ph { display: grid; place-items: center; background: var(--hover); font-size: var(--fs-xs) }
+  .row .name { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: var(--space-2) } .row .tt { overflow: hidden; text-overflow: ellipsis } .row .name small { flex: none; font-size: var(--fs-md); color: var(--dim) }
+  .row .k { flex: none; font-size: var(--fs-xs); color: var(--dim); min-width: 40px; text-align: right; font-variant-numeric: tabular-nums }
+  .more { margin-top: var(--space-2); font-size: var(--fs-md); color: var(--dim); padding: var(--space-1) 0 } .more b { color: var(--fg); font-weight: 500 } .more:hover { background: none; color: var(--fg) }
+
+  .sk { display: flex; align-items: center; gap: var(--space-3); height: 40px } .sk i { height: 8px; border-radius: var(--r-xs); background: var(--hover); animation: pulse 1.6s var(--ease-inout) infinite alternate } .sk i:first-child { width: 16px; height: 16px; border-radius: var(--r-sm) }
+  @keyframes pulse { to { opacity: .45 } }
+  .ds-empty { padding: var(--space-5) var(--space-3) } .ds-empty b { display: block; color: var(--fg); font-size: var(--fs-lg); font-weight: 600 } .ds-empty p { margin-top: var(--space-1); font-size: var(--fs-md) }
+  .error { margin-top: var(--space-2); display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3); border: 1px solid var(--err); border-radius: var(--r-md); font-size: var(--fs-md) } .error .ic { color: var(--err) } .error .msg { flex: 1 }
+
+  /* widgets: same column and header pattern as the closed tabs; Customize turns the page into its own editor (grip, size, remove, add), saved at once */
+  .grid { margin-top: var(--space-3); display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-auto-flow: dense; gap: var(--space-3) } /* half-width widgets pair up even when a wide one sits between them */
+  .w { display: flex; flex-direction: column; padding: var(--space-3); min-width: 0 } .w.wide { grid-column: 1 / -1 }
+  .wh { display: flex; align-items: center; gap: var(--space-2); height: 28px; color: var(--dim) } .wh b { color: var(--fg); font-size: var(--fs-md); font-weight: 600 } .wh .meta { margin-left: auto; font-size: var(--fs-xs) }
+  .okdot { color: var(--ok) } .okdot::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); margin-right: var(--space-1) }
+  .w .body { margin-top: var(--space-2) } .w .wf { margin-top: auto; padding-top: var(--space-3); display: flex; align-items: center; gap: var(--space-2) } .w .wf .end { margin-left: auto; margin-right: calc(-1 * var(--space-1)) }
+  .wrow { display: flex; align-items: center; gap: var(--space-2); width: 100%; height: 32px; padding: 0; font-size: var(--fs-md); white-space: nowrap; text-align: left; border-radius: var(--r-sm) } button.wrow:hover { background: none; color: var(--acc) }
+  .wrow img, .wrow .ph, .np img, .np .ph { width: 16px; height: 16px; flex: none; border-radius: var(--r-sm) } .wrow .ph, .np .ph { display: grid; place-items: center; background: var(--hover); font-size: var(--fs-xs) }
+  .wrow .tt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis } .wrow .k { font-size: var(--fs-xs); color: var(--dim); flex: none }
+  .big { font-size: var(--fs-title); font-weight: 600; letter-spacing: -.01em } .big small { margin-left: var(--space-1); font-size: var(--fs-md); font-weight: 400; color: var(--dim); letter-spacing: 0 }
+  .num { font-variant-numeric: tabular-nums }
+  .bars { margin-top: var(--space-3); height: 40px; display: flex; align-items: flex-end; gap: 2px; border-bottom: 1px solid var(--line) } .bars i { flex: 1; min-height: 1px; background: var(--hover); border-radius: var(--r-xs) var(--r-xs) 0 0 } .bars i.past { background: var(--veil-2) } .bars i.now { background: var(--acc) }
+  .axis { display: grid; grid-template-columns: repeat(4, 1fr); margin-top: var(--space-1); font-size: var(--fs-xs); color: var(--dim) }
+  .note { margin-top: var(--space-2); font-size: var(--fs-sm); color: var(--dim) } .note b { color: var(--fg); font-weight: 500 }
+  .dl, .pr { display: flex; align-items: center; gap: var(--space-3); width: 100%; height: 48px; padding: 0; text-align: left } .dl + .dl, .pr + .pr { border-top: 1px solid var(--line); border-radius: 0 } button.pr:hover { background: none } button.pr:hover b { color: var(--acc) }
+  .dl .fi { width: 32px; height: 32px; border-radius: var(--r-md); background: var(--hover); display: grid; place-items: center; color: var(--dim); flex: none }
+  .dl .what, .pr .what, .np .what { flex: 1; min-width: 0 } .dl .what b, .pr .what b, .np .what b { display: block; font-weight: 500; font-size: var(--fs-md); white-space: nowrap; overflow: hidden; text-overflow: ellipsis } .dl .what small, .pr .what small, .np .what small { display: block; font-size: var(--fs-sm); color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+  .dl .bar, .track { margin-top: var(--space-1); width: auto; height: 4px; border-radius: var(--r-xs); background: var(--hover); overflow: hidden } .dl .bar i, .track i { display: block; height: 100%; background: var(--acc) }
+  .pr .k { font-size: var(--fs-xs); color: var(--dim); flex: none } .st { flex: none; color: var(--dim) } .st.ok { color: var(--ok) } .st.fail { color: var(--err) } .st.run { color: var(--warn) }
+  .np { display: flex; align-items: center; gap: var(--space-3) } .track { margin-top: var(--space-3) } .axis2 { display: flex; justify-content: space-between; margin-top: var(--space-1); font-size: var(--fs-xs); color: var(--dim) }
+  .ds-btn.icon { width: 28px; padding: 0 }
+  .pick { width: 100%; margin-top: var(--space-2) } .pickrow { margin-top: var(--space-2) } .pickrow .pick { margin-top: 0 }
+  .wempty { font-size: var(--fs-md); color: var(--dim) } .wempty b { display: block; color: var(--fg); font-weight: 500 }
+  .wsk { height: 8px; margin-top: var(--space-3); border-radius: var(--r-xs); background: var(--hover); animation: pulse 1.6s var(--ease-inout) infinite alternate }
+  .editbar { display: flex; align-items: center; gap: var(--space-2) } .head .editbar .ds-btn { margin-right: 0 } .head .editbar .ds-btn.ghost:last-child { margin-right: calc(-1 * var(--space-2)) }
+  .saved { font-size: var(--fs-xs); color: var(--dim); display: inline-flex; align-items: center; gap: var(--space-1) } .saved .ic { color: var(--ok) }
+  .whint { margin-top: var(--space-2); font-size: var(--fs-sm); color: var(--dim) }
+  .editing .w { outline: 1px dashed var(--veil-2); outline-offset: -1px } .editing .w .body, .editing .w .wf { opacity: .55; pointer-events: none }
+  .ctl { margin-left: auto; display: flex; gap: var(--space-1) } .ctl .ds-btn { color: var(--dim) } .ctl .ds-btn:hover { color: var(--fg) }
+  .grip { width: 20px; height: 28px; padding: 0; margin-left: calc(-1 * var(--space-1)); display: grid; place-items: center; color: var(--dim); cursor: grab } .grip:hover { color: var(--fg) } .grip:focus-visible { outline: 2px solid var(--acc) }
+  .sortable-chosen { box-shadow: var(--shadow-pop); outline-color: var(--acc) } .sortable-ghost { opacity: .4 }
+  .gallery { margin-top: var(--space-3); display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-3) }
+  .gi { display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-3); border: 1px dashed var(--veil-2); border-radius: var(--r-lg) }
+  .gi .gt { display: flex; align-items: center; gap: var(--space-2); font-size: var(--fs-md); font-weight: 600 } .gi .gt .ic { color: var(--dim) } .gi p { font-size: var(--fs-sm); color: var(--dim); flex: 1 } .gi .ds-btn { align-self: flex-start; margin-top: var(--space-2) }
+  .none { grid-column: 1 / -1; border: 1px dashed var(--veil-2); border-radius: var(--r-lg); padding: var(--space-5) var(--space-3); text-align: center; color: var(--dim); font-size: var(--fs-md) } .none b { display: block; color: var(--fg); font-size: var(--fs-lg); font-weight: 600 }
 </style>
-<img src="../assets/icon.png" width="96" style="margin:0 auto 10px"><h1>Heliarc</h1>
-<p>Private, quiet, fast.<br>Type in the address bar (<code id="k">Ctrl+L</code>) — or use a bang:<br>
-<code>!w cats</code> <code>!yt lofi</code> <code>!gh electron</code> <code>!g weather</code></p>
+<div class="col">
+  <div class="date" id="date"></div>
+  <h1 id="space">Home</h1>
+  <label class="field"><span id="i-search"></span><input id="q" placeholder="Search or enter address" aria-label="Search or enter address" spellcheck="false" autocomplete="off"><span class="hint" id="k"></span><button class="ds-btn primary sm" id="ask"><span id="i-spark"></span>Ask</button></label>
+  <div id="mis"></div>
+  <div class="head"><h2>Pick up where you left off</h2><button class="ds-btn ghost sm" id="hist">History</button></div>
+  <div id="log" aria-live="polite"><div class="log"><div class="when"></div><div class="sk"><i></i><i style="width:52%"></i></div><div class="sk"><i></i><i style="width:78%"></i></div><div class="sk"><i></i><i style="width:36%"></i></div></div></div>
+  <div class="head"><h2>Widgets</h2><span class="editbar" id="wbar"></span></div>
+  <p class="whint" id="whint" hidden>Drag a widget by its handle to move it, or focus the handle and use the arrow keys. Changes are saved as you go.</p>
+  <div class="grid" id="grid"></div>
+  <div id="gallery-wrap" hidden><div class="head"><h2>Add widgets</h2></div><div class="gallery" id="gallery"></div></div>
+</div>
 <script>
 // the address-bar shortcut comes from main (user-customizable) in the URL hash, e.g. #Mod+L
-const MAC = navigator.platform.startsWith('Mac'), k = decodeURIComponent(location.hash.slice(1)) || 'Mod+L'
-document.getElementById('k').textContent = k.split('+').map(p => ({ Mod: MAC ? '⌘' : 'Ctrl', Shift: MAC ? '⇧' : 'Shift', Alt: MAC ? '⌥' : 'Alt', Ctrl: MAC ? '⌃' : 'Ctrl' }[p] || p)).join(MAC ? '' : '+')
+const MAC = navigator.platform.startsWith('Mac'), fmt = k => String(k || '').split('+').map(p => ({ Mod: MAC ? '⌘' : 'Ctrl', Shift: MAC ? '⇧' : 'Shift', Alt: MAC ? '⌥' : 'Alt', Ctrl: MAC ? '⌃' : 'Ctrl' }[p] || p)).join(MAC ? '' : '+')
+document.getElementById('k').textContent = fmt(decodeURIComponent(location.hash.slice(1)) || 'Mod+L')
+</script>
+<script src="icons.js"></script><script src="../node_modules/sortablejs/Sortable.min.js"></script>
+<script>
+const $ = s => document.querySelector(s), esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
+const SHOWN = 6
+const STATUS = { run: 'Working', needs: 'Needs you', paused: 'Paused' }
+const host = u => { try { return new URL(u).hostname.replace(/^www\./, '') } catch { return '' } }
+const ago = at => { const m = Math.round((Date.now() - at) / 60000); return m < 1 ? 'now' : m < 60 ? `${m} min` : new Date(at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) }
+const groupOf = at => Date.now() - at < 3600e3 ? 'Last hour' : new Date(at).toDateString() === new Date().toDateString() ? 'Earlier today' : 'Before today'
+$('#i-search').innerHTML = icon('search', 20); $('#i-spark').innerHTML = icon('sparkles')
+$('#date').textContent = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })
+addEventListener('error', e => { const i = e.target; if (i.tagName === 'IMG' && i.dataset.ch) i.replaceWith(Object.assign(document.createElement('span'), { className: 'ph', textContent: i.dataset.ch })) }, true) // a favicon that fails becomes its first letter, as in the sidebar
+
+
+// ---- widgets ----
+const W = { // name, icon, what it is (shown in "Add widgets")
+  focus: ['Focus', 'ban', 'The sites you blocked, and whether they are blocked right now.'],
+  protection: ['Protection', 'shield-check', 'Ads and trackers blocked today, hour by hour.'],
+  downloads: ['Downloads', 'download', 'The download in progress, then the last ones.'],
+  reviews: ['Reviews', 'git-pull-request', 'Pull and merge requests waiting for your review (GitHub, GitLab).'],
+  playing: ['Now playing', 'music', 'Pause or mute the tab playing sound, without going to it.'],
+  folder: ['Folder', 'folder', 'The links of a folder you pick from the sidebar.'],
+}
+let editing = false, dragging = false, layout = [], savedAt = 0
+const size = n => n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`
+const clock = t => { t = Math.floor(t); const h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), x = String(t % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}` }
+const letter = n => esc(String(n || '?')[0].toUpperCase())
+const favi = (ic, name) => ic ? `<img src="${esc(ic)}" data-ch="${letter(name)}" alt="">` : `<span class="ph">${letter(name)}</span>`
+const act = (a, label, arg, cls = 'ds-btn sm') => `<button class="${cls}" data-act="${a}"${arg != null ? ` data-arg="${esc(arg)}"` : ''}>${label}</button>`
+const quiet = (t, p) => `<div class="wempty"><b>${t}</b>${p}</div>`
+const folderPick = (choices, sel) => { const spaces = new Set(choices.map(c => c.space)).size > 1; return `<select class="ds-select pick" data-k="pick-folder" aria-label="Folder to show">${sel ? '' : '<option value="">Choose a folder…</option>'}${choices.map(c => `<option value="${c.id}" ${c.id === sel ? 'selected' : ''}>${esc(c.name)}${spaces ? ` · ${esc(c.space)}` : ''}</option>`).join('')}</select>` }
+const CI = { ok: ['circle-check', 'checks passing'], fail: ['circle-x', 'checks failing'], run: ['circle-dot', 'checks running'] }
+const BODY = { // data -> { meta (header, right), body, foot (buttons) }
+  focus: f => ({ meta: f.on ? `<span class="okdot num">${f.on} on now</span>` : 'Off',
+    body: f.sites.length ? f.sites.slice(0, 4).map(x => `<div class="wrow"><span class="ph">${letter(x.site)}</span><span class="tt">${esc(x.site)}</span><span class="k">${esc(x.state)}</span></div>`).join('') : quiet('No site blocked', 'Block the sites that pull you away, all day or on a schedule.'),
+    foot: f.sites.length ? (f.on ? act('focusPause', 'Pause 5 min') : '') + act('settings', 'Edit', null, 'ds-btn ghost sm end') : act('settings', 'Block a site') }),
+  protection: p => { const n = p.hours.reduce((a, b) => a + b, 0), now = new Date().getHours(), max = Math.max(1, ...p.hours)
+    return { meta: 'Today', foot: '', body: p.state === 'loading' ? quiet('Loading the ad blocker…', '') : p.state === 'error' ? quiet('Ad blocker offline', 'Its lists could not be downloaded; it tries again on its own.') : !n ? quiet('Nothing blocked yet today', 'Ads and trackers stopped on the pages you open are counted here.')
+      : `<div class="big num">${n.toLocaleString('en-US')}<small>ads and trackers blocked</small></div><div class="bars" role="img" aria-label="Blocked per hour today">${p.hours.map((v, h) => `<i class="${h === now ? 'now' : h < now ? 'past' : ''}" style="height:${h > now ? 0 : Math.max(1, Math.round(v / max * 40))}px" title="${h}:00 · ${v}"></i>`).join('')}</div><div class="axis"><span>0h</span><span>6h</span><span>12h</span><span>18h</span></div>${p.top ? `<div class="note">Most on <b>${esc(p.top.site)}</b> · <span class="num">${p.top.n}</span></div>` : ''}` } },
+  downloads: list => { const going = list.filter(x => x.state === 'progressing').length
+    return { meta: going ? `<span class="num">${going} in progress</span>` : '', foot: list.length ? act('downloads', 'All downloads', null, 'ds-btn ghost sm end') : '',
+      body: list.length ? list.map(x => { const on = x.state === 'progressing' || x.state === 'paused', done = x.state === 'completed'
+        return `<div class="dl"><span class="fi">${icon(on ? 'download' : done ? 'file' : 'circle-alert')}</span><div class="what"><b>${esc(x.name)}</b><small class="num">${on ? `${size(x.received)}${x.total ? ` of ${size(x.total)}` : ''}${x.state === 'paused' ? ' · paused' : ''}` : done ? `${size(x.total || x.received)} · ${ago(x.at)}` : 'Failed'}</small>${on && x.total ? `<div class="bar"><i style="width:${Math.round(x.received / x.total * 100)}%"></i></div>` : ''}</div>${on ? act('dlToggle', x.state === 'paused' ? 'Resume' : 'Pause', x.id) : done ? `<button class="ds-btn ghost sm icon" data-act="dlShow" data-arg="${x.id}" aria-label="Show in folder" title="Show in folder">${icon('folder')}</button>` : ''}</div>` }).join('') : quiet('No downloads yet', 'Files you download show up here, the one in progress first.') } },
+  reviews: r => ({ meta: r.items.length ? `<span class="num">${r.items.length} waiting for you</span>` : '', foot: !r.connected ? act('settings', 'Connect') : r.error ? act('gitRetry', 'Try again') : '',
+    body: !r.connected ? quiet('Connect GitHub or GitLab', 'Pull and merge requests waiting for your review show up here.') : r.error ? quiet('Could not reach your code host', 'Check your connection, or your token in Settings.') : !r.items.length ? (r.loading ? quiet('Loading…', '') : quiet('No review waiting', 'Nothing waits for you right now.'))
+      : r.items.map(i => `<button class="pr" data-act="review" data-arg="${esc(i.url)}"><span class="st ${i.ci || ''}">${icon(CI[i.ci]?.[0] || 'git-pull-request')}</span><span class="what"><b>${esc(i.title)}</b><small>${esc(i.repo)}${i.ci ? ' · ' + CI[i.ci][1] : ''}</small></span><span class="k num">${ago(Date.parse(i.at))}</span></button>`).join('') }),
+  playing: m => ({ meta: m ? esc(m.space) : '',
+    body: m ? `<div class="np">${favi(m.icon, m.title)}<div class="what"><b>${esc(m.title)}</b><small>${esc(host(m.url))}</small></div></div>${m.time ? `<div class="track"><i style="width:${Math.round(m.time[0] / m.time[1] * 100)}%"></i></div><div class="axis2 num"><span>${clock(m.time[0])}</span><span>${clock(m.time[1])}</span></div>` : ''}` : quiet('Nothing playing', 'Music and videos playing in a tab can be paused from here.'),
+    foot: m ? `<button class="ds-btn sm icon" data-act="mediaToggle" aria-label="${m.playing ? 'Pause' : 'Play'}" title="${m.playing ? 'Pause' : 'Play'}">${icon(m.playing ? 'pause' : 'play')}</button><button class="ds-btn sm icon" data-act="mediaMute" aria-label="${m.muted ? 'Unmute' : 'Mute'}" title="${m.muted ? 'Unmute' : 'Mute'}">${icon(m.muted ? 'volume-x' : 'volume-2')}</button>${act('mediaGo', 'Go to tab', null, 'ds-btn ghost sm end')}` : '' }),
+  folder: ({ chosen: f, choices }) => ({ meta: f?.count ? `<span class="num">${f.count} ${f.count > 1 ? 'links' : 'link'}</span>` : '', foot: '',
+    body: !choices.length ? quiet('No folder yet', 'Make a folder in the sidebar, then pick it here.') : !f ? `<div class="wempty"><b>Pick a folder</b>Its links show up here.</div>${editing ? '' : folderPick(choices, null)}`
+      : !f.links.length ? quiet('This folder is empty', 'Drop tabs into it in the sidebar.') : f.links.map(l => `<button class="wrow" data-act="read" data-arg="${l.id}">${favi(l.icon, l.title)}<span class="tt">${esc(l.title || host(l.url))}</span><span class="k">${esc(host(l.url))}</span></button>`).join('') }),
+}
+function renderWidgets(d) {
+  layout = d.widgets; if (dragging || document.activeElement?.matches('select.pick')) return // a redraw would close the open list
+  const k = document.activeElement?.dataset?.k // a redraw keeps the keyboard where it was
+  $('#wbar').innerHTML = editing ? `<span class="saved" aria-live="polite">${Date.now() - savedAt < 2500 ? icon('check') + 'Saved' : ''}</span><button class="ds-btn ghost sm" data-edit="reset" data-k="reset">Reset</button><button class="ds-btn primary sm" data-edit="done" data-k="done">Done</button>` : `<button class="ds-btn ghost sm" data-edit="start">Customize</button>`
+  $('#whint').hidden = !editing; $('#grid').classList.toggle('editing', editing)
+  $('#grid').innerHTML = layout.map(w => { const data = d.w[w.id], name = w.id === 'folder' && data?.chosen ? data.chosen.name : W[w.id][0], ic = W[w.id][1], b = data === undefined ? { meta: '', body: '<div class="wsk"></div><div class="wsk" style="width:60%"></div>', foot: '' } : BODY[w.id](data)
+    if (editing && w.id === 'folder' && data?.choices.length) b.pick = folderPick(data.choices, data.chosen?.id) // the folder can be changed while customizing
+    const ctl = `<span class="ctl"><button class="ds-btn ghost sm icon" data-edit="size" data-k="size-${w.id}" aria-label="${w.wide ? 'Make half width' : 'Make wide'}" title="${w.wide ? 'Make half width' : 'Make wide'}">${icon(w.wide ? 'columns-2' : 'rectangle-horizontal')}</button><button class="ds-btn ghost sm icon" data-edit="remove" data-k="rm-${w.id}" aria-label="Remove ${name}" title="Remove from Home">${icon('x')}</button></span>`
+    return `<section class="ds-card w ${w.wide ? 'wide' : ''}" data-id="${w.id}" aria-label="${name}"><div class="wh">${editing ? `<button class="grip" data-k="grip-${w.id}" aria-label="Move ${name}: drag, or use the arrow keys" title="Drag to move (or arrow keys)">${icon('grip-vertical')}</button>` : ''}${icon(ic)}<b>${name}</b>${editing ? ctl : `<span class="meta">${b.meta}</span>`}</div>${b.pick ? `<div class="pickrow">${b.pick}</div>` : ''}<div class="body">${b.body}</div>${b.foot ? `<div class="wf">${b.foot}</div>` : ''}</section>` }).join('')
+    || (editing ? '<div class="none"><b>No widgets on Home</b>Add one below.</div>' : '<div class="wempty">No widgets. Press Customize to add some.</div>')
+  const off = Object.keys(W).filter(id => !layout.some(w => w.id === id))
+  $('#gallery-wrap').hidden = !editing || !off.length
+  $('#gallery').innerHTML = off.map(id => `<div class="gi"><span class="gt">${icon(W[id][1])}${W[id][0]}</span><p>${W[id][2]}</p><button class="ds-btn sm" data-edit="add" data-arg="${id}" data-k="add-${id}">${icon('plus')}Add</button></div>`).join('')
+  if (k) document.querySelector(`[data-k="${k}"]`)?.focus()
+}
+async function saveLayout(next) { // saved at once; the page then redraws from what main kept
+  layout = next; savedAt = Date.now()
+  await home.widgets(next).catch(() => {}); last = ''; load()
+}
+const EDIT = {
+  start: () => { editing = true; last = ''; load() }, done: () => { editing = false; last = ''; load() }, reset: () => saveLayout(null),
+  size: id => saveLayout(layout.map(w => w.id === id ? { ...w, wide: !w.wide } : w)), remove: id => saveLayout(layout.filter(w => w.id !== id)),
+  add: (_, arg) => saveLayout([...layout, { id: arg }]),
+}
+$('#grid').addEventListener('change', e => { if (e.target.matches('select.pick') && e.target.value) e.target.blur(), saveLayout(layout.map(w => w.id === 'folder' ? { ...w, folder: +e.target.value } : w)) })
+$('#grid').addEventListener('keydown', e => { // the grip moves its widget with the arrow keys
+  const g = e.target.closest('.grip'); if (!g) return
+  const step = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1 }[e.key]; if (!step) return
+  e.preventDefault(); const id = g.closest('[data-id]').dataset.id, i = layout.findIndex(w => w.id === id), j = i + step
+  if (j < 0 || j >= layout.length) return
+  const next = [...layout]; [next[i], next[j]] = [next[j], next[i]]; saveLayout(next)
+})
+Sortable.create($('#grid'), { handle: '.grip', draggable: '.w', animation: 150, onStart: () => { dragging = true }, onEnd: () => { dragging = false; saveLayout([...$('#grid').children].map(el => layout.find(w => w.id === el.dataset.id)).filter(Boolean)) } })
+
+let last = '', failed = false
+function render(d) {
+  $('#space').textContent = d.space
+  renderWidgets(d)
+  const m = d.missions[0]
+  $('#mis').innerHTML = m ? `<div class="ds-card mission"><span class="lead"><span class="live ${m.status}"></span></span><div class="what"><b>${esc(m.title || 'Mission')}</b><small>Mission · ${STATUS[m.status]} · ${m.min} min</small></div><div class="bar" role="progressbar" aria-label="Mission progress" aria-valuenow="${m.pct}" aria-valuemin="0" aria-valuemax="100"><i style="width:${m.pct}%"></i></div><button class="ds-btn sm" data-mission="${esc(m.id)}">Open</button></div>` : ''
+  if (!d.closed.length) return void ($('#log').innerHTML = `<div class="ds-empty"><b>Nothing closed yet</b><p>Tabs you close in ${esc(d.space)} come back here. ${esc(fmt(d.keys.reopen))} reopens the last one.</p></div>`)
+  let html = '<div class="log">', g = null
+  d.closed.slice(0, SHOWN).forEach((c, i) => {
+    const gr = groupOf(c.at); if (gr !== g) { g = gr; html += `<div class="when">${gr}</div>` }
+    const name = c.title || host(c.url) || c.url, fav = c.icon ? `<img src="${esc(c.icon)}" data-ch="${esc(name[0].toUpperCase())}" alt="">` : `<span class="ph">${esc(name[0].toUpperCase())}</span>`
+    html += `<button class="row ${i === 0 ? 'top' : ''}" data-i="${i}" title="${esc(c.url)}">${fav}<span class="name"><span class="tt">${esc(name)}</span><small>${esc(host(c.url))}</small></span><span class="k">${i === 0 ? esc(fmt(d.keys.reopen)) : ago(c.at)}</span></button>`
+  })
+  if (d.closed.length > SHOWN) html += `<button class="more" id="more"><b>${d.closed.length - SHOWN} more</b> in History</button>`
+  $('#log').innerHTML = html + '</div>'
+}
+async function load() { // first load shows the skeleton; a failure shows the error with a way out; afterwards it refreshes quietly
+  try {
+    const d = await Promise.race([home.get(), new Promise((_, no) => setTimeout(() => no(new Error('timeout')), 5000))]); if (!d) throw new Error('no data')
+    const key = JSON.stringify(d); failed = false; if (key !== last) { last = key; render(d) }
+  } catch { if (!last || failed) return; failed = true; last = ''; $('#log').innerHTML = `<div class="error"><span>${icon('triangle-alert')}</span><span class="msg">Your recent tabs could not be read.</span><button class="ds-btn sm" id="retry">Try again</button></div>` }
+}
+function firstLoad() { load().then(() => { if (!last && !failed) { failed = true; $('#log').innerHTML = `<div class="error"><span>${icon('triangle-alert')}</span><span class="msg">Your recent tabs could not be read.</span><button class="ds-btn sm" id="retry">Try again</button></div>` } }) }
+firstLoad(); setInterval(() => document.visibilityState === 'visible' && load(), 3000); addEventListener('focus', load)
+
+$('#q').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing && e.target.value.trim()) home.go(e.target.value) })
+$('#ask').onclick = e => { e.preventDefault(); const q = $('#q').value.trim(); q ? home.ask(q) : ($('#q').placeholder = 'Ask Heliarc anything…', $('#q').focus()) }
+$('#hist').onclick = () => home.history()
+document.body.addEventListener('click', e => {
+  const r = e.target.closest('.row'); if (r) return home.open(+r.dataset.i)
+  const a = e.target.closest('[data-act]'); if (a) { const v = a.dataset.arg; return home.act(a.dataset.act, v === undefined ? undefined : /^\d+$/.test(v) ? +v : v) }
+  const ed = e.target.closest('[data-edit]'); if (ed) return EDIT[ed.dataset.edit](ed.closest('[data-id]')?.dataset.id, ed.dataset.arg)
+  if (e.target.closest('#more')) return home.history()
+  const m = e.target.closest('[data-mission]'); if (m) return home.mission(m.dataset.mission)
+  if (e.target.closest('#retry')) { last = ''; failed = false; $('#log').innerHTML = '<div class="log"><div class="when"></div><div class="sk"><i></i><i style="width:52%"></i></div></div>'; firstLoad() }
+})
 </script>

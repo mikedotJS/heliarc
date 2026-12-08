@@ -37,7 +37,7 @@ function render() {
   if (done) body += `<div class="answer">${md(S.text)}</div><input class="ds-field" id="fu" placeholder="Ask a follow-up…" value="${esc(draft)}" maxlength="1000" spellcheck="false" autocomplete="off" aria-label="Ask a follow-up">`
   if (err) body += `<div class="note bad">${icon('triangle-alert', 18)}<div><b>${esc(S.error)}</b>${S.steps.some(s => s.state === 'done') ? '<small>What was already done in your browser stays done.</small>' : ''}</div></div>`
   const acts = run ? `<span class="sp"></span><button class="ds-btn sm ${acting ? 'is-loading' : ''}" data-a="stop" ${acting ? 'disabled' : ''}>${acting ? 'Stopping…' : 'Stop'}</button>`
-    : confirm ? `<button class="ds-btn sm" data-a="no" ${acting ? 'disabled' : ''} autofocus>Cancel</button><button class="ds-btn sm primary" data-a="yes" ${acting ? 'disabled' : ''}>${ASK[2]}</button>`
+    : confirm ? `<button class="ds-btn sm" data-a="no" ${acting ? 'disabled' : ''} autofocus>Cancel</button>${S.confirm.what === 'script' ? `<button class="ds-btn sm" data-a="always" ${acting ? 'disabled' : ''}>Always allow on this site</button>` : ''}<button class="ds-btn sm primary" data-a="yes" ${acting ? 'disabled' : ''}>${ASK[2]}</button>`
     : err ? `<button class="ds-btn sm" data-a="close">Close</button><button class="ds-btn sm primary" data-a="retry">Try again</button>`
     : `<button class="ds-btn sm" data-a="copy">${S.copied ? 'Copied ✓' : 'Copy'}</button><button class="ds-btn sm primary" data-a="close">Close</button>`
   $('#box').innerHTML = `<div class="q">${icon('sparkles', 16)}<b>${esc(S.q)}</b></div>${S.page ? `<div class="pg">${icon('globe', 13)}<span>On ${esc(S.page)}</span></div>` : ''}${body}<div class="acts">${acts}</div>`
@@ -46,7 +46,7 @@ function render() {
   $('.steps')?.scrollTo(0, 1e6)
 }
 const ACT = {
-  stop: () => { acting = true; render(); api.call('askStop') }, yes: () => { acting = true; render(); api.call('askConfirm', true) }, no: () => { acting = true; render(); api.call('askConfirm', false) },
+  stop: () => { acting = true; render(); api.call('askStop') }, yes: () => { acting = true; render(); api.call('askConfirm', true) }, no: () => { acting = true; render(); api.call('askConfirm', false) }, always: () => { acting = true; render(); api.call('askConfirm', 'always') },
   close: () => api.call('askClose'), retry: () => api.call('ask', S.q, true),
   copy: async () => { await navigator.clipboard.writeText(S.text); S.copied = true; render(); setTimeout(() => { if (S) { S.copied = false; render() } }, 2000) },
 }

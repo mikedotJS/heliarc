@@ -509,7 +509,7 @@ module.exports = async (a, ok) => {
     const dsTab = a.newTab(require('url').pathToFileURL(path.join(__dirname, 'ui', 'design-system.html')).href); await sleep(1500)
     const dsWc = dsTab.view.webContents, pageBg = () => dsWc.executeJavaScript("getComputedStyle(document.body).backgroundColor")
     const ntWc = a.newTab(''); await sleep(1500); await until(async () => /New tab/.test(ntWc.title) || ntWc.view)
-    ok('the new tab page is styled by the design system (dark background, not the browser default)', await until(async () => js(ntWc.view.webContents, "getComputedStyle(document.body).backgroundColor === 'rgb(22, 22, 26)'")), await js(ntWc.view.webContents, 'getComputedStyle(document.body).backgroundColor')); a.closeTab(ntWc.id)
+    ok('the new tab page is styled by the design system (its background in either theme, not the browser default)', await until(async () => js(ntWc.view.webContents, "['rgb(22, 22, 26)', 'rgb(244, 244, 248)'].includes(getComputedStyle(document.body).backgroundColor)")), await js(ntWc.view.webContents, 'getComputedStyle(document.body).backgroundColor')); a.closeTab(ntWc.id)
     ok('the showcase page shows every colour token and every component', await dsWc.executeJavaScript("[document.querySelectorAll('#colours .sw').length, document.querySelectorAll('.ds-btn').length >= 8, !!document.querySelector('.ds-field.is-error'), !!document.querySelector('.ds-check input:checked'), !!document.querySelector('.ds-modal')].join()") === '12,true,true,true,true')
     await dsWc.executeJavaScript("document.documentElement.dataset.theme = 'light'"); const light = await pageBg()
     await dsWc.executeJavaScript("document.documentElement.dataset.theme = 'dark'"); const dark = await pageBg()

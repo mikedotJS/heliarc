@@ -1119,7 +1119,7 @@ const showMission = id => { missionSel = id ?? null; missionOpen = true; refresh
 const missionSend = () => { if (missionUi && !missionUi.webContents.isDestroyed()) missionUi.webContents.send('missions', { list: missions.list(), sel: missionSel }) }
 function missionsInit() {
   missions = require('./lib/mission').create({
-    store, key: () => assistantCfg().key, here: () => askHere().text,
+    store, dir: path.join(app.getPath('userData'), 'mission-files'), key: () => assistantCfg().key, here: () => askHere().text,
     connect: async confirm => {
       const [a, b] = InMemoryTransport.createLinkedPair(), server = mcpLib.build(mcpHost, { confirm }), client = new McpClient({ name: 'heliarc-mission', version: app.getVersion() })
       await Promise.all([server.connect(b), client.connect(a)])
@@ -1325,7 +1325,7 @@ app.whenReady().then(async () => {
   })
   const mission = (n, f) => h(n, (id, ...a) => { missionSel = id ?? missionSel; return f(id, ...a) }) // a button of the mission panel: the mission it shows
   h('missionReady', missionSend); h('missionClose', () => { missionOpen = false; refresh(); cur()?.view?.webContents.focus() }); h('missionNew', missionNew)
-  mission('missionShow', () => missionSend()); mission('missionRedraft', id => missions.redraft(id)); mission('missionStart', (id, o) => missions.start(id, o)); mission('missionPause', id => missions.pause(id))
+  mission('missionShow', () => missionSend()); mission('missionRedraft', id => missions.redraft(id)); mission('missionStart', (id, o) => missions.start(id, o)); mission('missionPause', id => missions.pause(id)); mission('missionAttach', (id, f) => missions.attach(id, f)); mission('missionDetach', (id, i) => missions.detach(id, i))
   mission('missionResume', (id, more) => missions.resume(id, more)); mission('missionStop', id => missions.stop(id)); mission('missionAnswer', (id, t) => missions.answer(id, t)); mission('missionInstruct', (id, t) => missions.instruct(id, t))
   mission('missionHide', id => { missions.hide(id); missionSel = null; missionSend() }); h('missionOpen', showMission)
   h('ask', askStart); h('askStop', () => askRun?.ctl.abort()); h('askClose', askClose); h('askConfirm', ok => askRun?.confirm?.resolve(ok === 'always' && askRun.confirm.what === 'script' ? 'always' : !!ok)); h('askSize', n => { askH = Math.max(60, Math.min(Math.round(+n) || 150, 520)); layout() })

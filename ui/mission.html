@@ -31,6 +31,8 @@
   .chips { display: flex; flex-direction: column; gap: 6px } .chip { display: flex; gap: var(--space-2); align-items: center; padding: 2px 2px 2px var(--space-2); border-radius: var(--r-md); background: var(--bg) } .chip > .ic { color: var(--dim); flex: none }
   .chip input { flex: 1; min-width: 0; background: none; border: 0; color: inherit; font: inherit; padding: 6px 0; outline: none } .chip:focus-within { box-shadow: 0 0 0 2px var(--acc) }
   .chip button, .icb { color: var(--dim); display: grid; place-items: center; padding: 4px; border-radius: var(--r-sm); flex: none } .chip button:hover, .icb:hover { background: var(--hover); color: var(--fg) }
+  .chip .fn { flex: 1; min-width: 0; padding: 6px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap } .chip .fn + small { color: var(--dim); font-size: var(--fs-sm); flex: none } .files .chip { padding-right: var(--space-2) } .files .chip:has(button) { padding-right: 2px }
+  #drop { display: flex; flex-direction: column; gap: var(--space-2); border-radius: var(--r-md) } #drop.over { outline: 2px dashed var(--acc); outline-offset: 6px } .hint.err { color: var(--err) } .hint.err .ic { flex: none }
   .addc { color: var(--acc); font-size: var(--fs-sm); align-self: flex-start; padding: 2px 0 } .addc:disabled { opacity: .5 }
   .skel { height: 32px; border-radius: var(--r-md); background: var(--hover); animation: pulse 1.2s ease-in-out infinite } @keyframes pulse { 50% { opacity: .5 } }
   .hint { color: var(--dim); font-size: var(--fs-sm); display: flex; gap: 6px; align-items: center } kbd { font: inherit; padding: 0 5px; border-radius: var(--r-xs); background: var(--hover); color: var(--fg) }
@@ -41,7 +43,7 @@
   #mp small code, .notes code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .9em } #mp small a, .notes a { color: var(--acc); text-decoration: underline; cursor: pointer }
   .summary code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .9em; background: var(--bg); padding: 1px 5px; border-radius: var(--r-sm) } .summary table { border-collapse: collapse; display: block; overflow-x: auto } .summary th, .summary td { border: 1px solid var(--line); padding: var(--space-1) var(--space-2); text-align: left }
 </style>
-<main id="mp" aria-label="Mission" aria-live="polite"></main>
+<main id="mp" aria-label="Mission" aria-live="polite"></main><input type="file" id="fp" multiple hidden>
 <script>
 const $ = s => document.querySelector(s), esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
 const TAGS = 'p br strong em del code pre ul ol li blockquote a h1 h2 h3 h4 hr table thead tbody tr th td'.split(' ')
@@ -50,8 +52,22 @@ const mdi = t => DOMPurify.sanitize(marked.parseInline(String(t ?? ''), { gfm: t
 const ic = (n, s = 15) => icon(n, s), hhmm = t => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 const mins = ms => { const m = Math.round(ms / 60000); return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + String(m % 60).padStart(2, '0') : '') }
 const LIVE = ['run', 'needs'], STATUS = { run: ['acc', 'Working'], needs: ['warn', 'Needs you'], paused: ['', 'Paused'], limit: ['warn', 'At its limit'], stuck: ['warn', 'Stuck'], error: ['bad', 'Stopped on an error'], stopped: ['', 'Stopped'], done: ['ok', 'Done'] }
-let list = [], sel = null, busy = null, form = null, draft = '', showLog = false // busy: the button pressed, until the mission's status changes. form: the launch form being edited. draft: the instruction being typed
+let list = [], sel = null, busy = null, form = null, draft = '', showLog = false, fileBusy = false, fileErr = '' // busy: the button pressed, until the mission's status changes. form: the launch form being edited. draft: the instruction being typed
 const M = () => list.find(m => m.id === sel)
+const size = n => n < 1024 ? n + ' B' : n < 2 ** 20 ? Math.round(n / 1024) + ' KB' : (n / 2 ** 20).toFixed(1) + ' MB'
+const filesList = (m, edit) => `<div class="chips files">${(m.files || []).map((f, i) => `<div class="chip">${ic(f.image ? 'image' : 'file-text', 14)}<span class="fn" title="${esc(f.name)}">${esc(f.name)}</span><small>${size(f.size)}</small>${edit ? `<button data-fx="${i}" aria-label="Remove ${esc(f.name)}" title="Remove">${ic('x', 13)}</button>` : ''}</div>`).join('')}</div>`
+const filesHtml = m => m.files?.length ? `<section><h5>${ic('paperclip', 13)}Files<em>Claude has them</em></h5>${filesList(m)}</section>` : ''
+async function addFiles(fl) { // picked, dropped or pasted in the launch form: read here, checked and kept by lib/mission.js
+  const m = M(); if (!fl.length || !m || m.status !== 'draft' || fileBusy) return
+  const big = fl.filter(f => f.size > 5 * 2 ** 20); fl = fl.filter(f => !big.includes(f))
+  fileBusy = true; fileErr = ''; render()
+  try {
+    const files = await Promise.all(fl.map(async f => ({ name: f.name || 'Pasted image', type: f.type, data: new Uint8Array(await f.arrayBuffer()) })))
+    const r = files.length ? await Promise.race([api.call('missionAttach', sel, files), new Promise((_, no) => setTimeout(() => no(new Error('timeout')), 20000))]) : {}
+    fileErr = [big.length && `Too big: ${big.map(f => f.name).join(', ')} (5 MB at most).`, r?.error].filter(Boolean).join(' ')
+  } catch { fileErr = 'Couldn’t add these files. Try again.' }
+  fileBusy = false; render()
+}
 const call = (a, ...x) => { busy = a; render(); return api.call(a, sel, ...x) }
 
 function launch(m) { // a new mission: what you want, how Claude will know it's done (editable), how far it may go
@@ -60,10 +76,13 @@ function launch(m) { // a new mission: what you want, how Claude will know it's 
   const conds = m.drafting ? '<div class="skel"></div><div class="skel"></div><div class="skel"></div><div class="hint"><span class="spin"></span>Writing how it will know it’s done…</div>'
     : m.error && !form.conditions ? `<div class="card bad">${ic('circle-alert', 16)}<div><b>${esc(m.error)}</b><div class="row"><button class="ds-btn sm" data-a="missionRedraft">Try again</button></div></div></div>`
     : (form.conditions || []).map((c, i) => `<div class="chip">${ic('circle-dot', 14)}<input value="${esc(c)}" data-c="${i}" maxlength="200" aria-label="Condition ${i + 1}"><button data-rm="${i}" aria-label="Remove">${ic('x', 13)}</button></div>`).join('') + `<button class="addc" data-add ${(form.conditions || []).length >= 10 ? 'disabled' : ''}>+ Add a condition</button>`
-  const ok = !m.drafting && (form.conditions || []).some(c => c.trim()) && form.goal.trim()
+  const ok = !m.drafting && !fileBusy && (form.conditions || []).some(c => c.trim()) && form.goal.trim()
   return `<div class="mh"><div class="top">${ic('target', 18)}<b>New mission</b><button class="icb" data-a="missionClose" aria-label="Close" title="Close">${ic('x', 16)}</button></div><div class="hint">Heliarc works on it on its own, in your browser, until it’s done.</div></div>
   <div class="mb">
     <section><h5>What you want</h5><textarea class="ds-field" id="goal" maxlength="2000" aria-label="What you want">${esc(form.goal)}</textarea></section>
+    <section id="drop"><h5>${ic('paperclip', 13)}Files<em>text or images, Claude reads them first</em></h5>${m.files?.length ? filesList(m, true) : ''}
+      ${fileErr ? `<div class="hint err" role="alert">${ic('circle-alert', 13)}${esc(fileErr)}</div>` : ''}
+      <div class="row"><button class="ds-btn sm" data-a="pick" ${fileBusy || (m.files?.length || 0) >= 10 ? 'disabled' : ''}>${fileBusy ? '<span class="spin"></span>Adding…' : ic('paperclip', 13) + 'Attach files'}</button><span class="hint">or drop them here, or paste an image</span></div></section>
     <section><h5>${ic('target', 13)}It’s done when<em>edit if it’s wrong</em></h5><div class="chips">${conds}</div>
       ${m.drafting ? '' : `<div class="hint" style="margin-top:8px">${ic('sparkles', 13)}It won’t say “done” before each one is checked on the page.</div>`}</section>
     <section><h5>How far it may go</h5>
@@ -111,7 +130,7 @@ function follow(m) { // a mission under way, or stopped before the end
   return `<div class="mh"><div class="top">${ic('target', 18)}<b title="${esc(m.goal)}">${esc(m.title)}</b>${ctl}<button class="icb" data-a="missionClose" aria-label="Close the panel" title="Close the panel (it keeps working)">${ic('x', 16)}</button></div>
     <div class="meta"><span class="pill ${cls}">${word}</span>${m.opts.always ? `<span class="pill acc">${ic('zap', 12)}Always accept</span>` : ''}<span class="pill">${ic('history', 12)}${mins(m.spent.ms)}${m.opts.minutes ? ' of ' + mins(m.opts.minutes * 60000) : ''}</span><span class="pill">${ic('wallet', 12)}$${m.spent.usd.toFixed(2)} of $${m.opts.budget}</span></div>
     <div class="bar"><span style="width:${plan}%"></span></div></div>
-  <div class="mb">${status(m)}${planHtml(m)}${decisions(m)}${notesHtml(m)}${condHtml(m)}${logHtml(m, showLog)}</div>
+  <div class="mb">${status(m)}${planHtml(m)}${decisions(m)}${notesHtml(m)}${condHtml(m)}${filesHtml(m)}${logHtml(m, showLog)}</div>
   <div class="mf">${m.inbox?.length ? `<div class="hint">${ic('check', 13)}Sent. It reads it at its next step.</div>` : ''}<input class="ds-field" id="ins" placeholder="${live ? 'Add an instruction without stopping it…' : 'Add an instruction and start again…'}" value="${esc(draft)}" maxlength="1000" aria-label="Add an instruction"><div class="row"><span class="hint sp">Enter to send. ${live ? 'It adjusts its plan at its next step.' : 'It starts again from where it is.'}</span><button class="ds-btn sm" data-a="missionHide" title="${live ? 'Stops it, then removes it' : ''}">Remove from the sidebar</button></div></div>`
 }
 
@@ -124,7 +143,7 @@ function report(m) { // done: what is left for you first, then the proof, then w
     ${r.summary ? `<div class="summary">${md(r.summary)}</div>` : ''}
     ${condHtml(m)}
     ${r.couldNot?.length ? `<div class="card bad">${ic('circle-x', 18)}<div><b>${r.couldNot.length === 1 ? '1 thing it couldn’t do' : r.couldNot.length + ' things it couldn’t do'}</b>${r.couldNot.map(s => `<small>${mdi(s)}</small>`).join('')}</div></div>` : ''}
-    ${notesHtml(m)}${decisions(m)}${logHtml(m, showLog)}
+    ${notesHtml(m)}${decisions(m)}${filesHtml(m)}${logHtml(m, showLog)}
   </div>
   <div class="mf"><input class="ds-field" id="ins" placeholder="Ask for a change, it carries on this mission…" value="${esc(draft)}" maxlength="1000" aria-label="Ask for a change"><div class="row"><span class="hint sp">Enter to send</span><button class="ds-btn sm" data-a="missionHide">Remove from the sidebar</button></div></div>`
 }
@@ -151,6 +170,8 @@ document.addEventListener('click', e => {
   const m = M(), a = t.dataset.a
   if (t.dataset.open) { sel = t.dataset.open; showLog = false; api.call('missionShow', sel); return render() }
   if (t.dataset.add != null) { form.conditions.push(''); render(); return $(`[data-c="${form.conditions.length - 1}"]`)?.focus() }
+  if (t.dataset.fx != null) { fileErr = ''; return api.call('missionDetach', sel, +t.dataset.fx) }
+  if (a === 'pick') return $('#fp').click()
   if (t.dataset.rm != null) { form.conditions.splice(+t.dataset.rm, 1); return render() }
   if (t.dataset.change) { draft = `About “${t.dataset.change.slice(0, 80)}”: `; render(); const f = $('#ins'); f.focus(); return f.setSelectionRange(draft.length, draft.length) }
   if (t.dataset.ans) { const v = t.dataset.ans === 'reply' ? $('#reply').value.trim() : t.dataset.ans; if (v) call('missionAnswer', v); return }
@@ -159,7 +180,7 @@ document.addEventListener('click', e => {
   if (a === 'missionStart') { formRead(); return call('missionStart', { goal: form.goal, conditions: form.conditions, opts: form.opts }) }
   if (a === 'missionRedraft') { form.conditions = null; return call('missionRedraft') }
   if (a === 'missionMore') return call('missionResume', true)
-  if (a === 'missionHide') { call('missionHide'); sel = null; form = null; return }
+  if (a === 'missionHide') { call('missionHide'); sel = null; form = null; fileErr = ''; return }
   if (a) call(a)
 })
 document.addEventListener('input', e => {
@@ -167,7 +188,12 @@ document.addEventListener('input', e => {
   if (e.target.id === 'goal') form.goal = e.target.value
   if (e.target.id === 'ins') draft = e.target.value
 })
-document.addEventListener('change', () => formRead())
+document.addEventListener('change', e => { if (e.target.id === 'fp') { addFiles([...e.target.files]); e.target.value = '' } else formRead() })
+const dropHere = e => M()?.status === 'draft' && e.dataTransfer?.types.includes('Files')
+document.addEventListener('dragover', e => { e.preventDefault(); $('#drop')?.classList.toggle('over', dropHere(e)) }) // a file dropped anywhere else would replace the panel
+document.addEventListener('dragleave', e => { if (!e.relatedTarget) $('#drop')?.classList.remove('over') })
+document.addEventListener('drop', e => { e.preventDefault(); $('#drop')?.classList.remove('over'); if (dropHere(e)) addFiles([...e.dataTransfer.files]) })
+document.addEventListener('paste', e => { const f = [...(e.clipboardData?.files || [])]; if (f.length && M()?.status === 'draft') { e.preventDefault(); addFiles(f) } })
 document.addEventListener('keydown', e => {
   if (e.isComposing) return
   if (e.key === 'Enter' && e.target.id === 'ins' && draft.trim()) { const v = draft.trim(); draft = ''; call('missionInstruct', v) }
@@ -176,7 +202,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape') api.call('missionClose')
 })
 api.on('missions', s => {
-  const before = M()?.status; list = s.list; if (s.sel !== undefined && s.sel !== sel) { sel = s.sel; showLog = false; draft = '' }
+  const before = M()?.status; list = s.list; if (s.sel !== undefined && s.sel !== sel) { sel = s.sel; showLog = false; draft = ''; fileErr = '' }
   if (M()?.status !== before || busy === 'missionAnswer' || busy === 'missionInstruct' || busy === 'missionRedraft') busy = null
   render()
 })

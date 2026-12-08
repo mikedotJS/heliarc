@@ -18,7 +18,7 @@ const mcpLib = require('./lib/mcp')
 const assistant = require('./lib/assistant')
 const git = require('./lib/git')
 const bait = require('./lib/bait')
-try { const tls = require('tls'); tls.setDefaultCACertificates([...tls.getCACertificates('default'), ...tls.getCACertificates('system')]) } catch (e) { console.warn('system certificates:', e.message) } // Node's own fetch (GitLab, GitHub, filter lists) also trusts what the system trusts: a company's private authority
+new (require('worker_threads').Worker)("require('worker_threads').parentPort.postMessage(require('tls').getCACertificates('system'))", { eval: true }).on('message', system => { const tls = require('tls'); tls.setDefaultCACertificates([...tls.getCACertificates('default'), ...system]) }).on('error', e => console.warn('system certificates:', e.message)).unref() // Node's own fetch (GitLab, GitHub, filter lists) also trusts what the system trusts: a company's private authority. Read off the main thread: macOS checks each certificate, and one whose authority can't be reached held the launch for 10 s
 const { Client: McpClient } = require('@modelcontextprotocol/sdk/client/index.js')
 const { InMemoryTransport } = require('@modelcontextprotocol/sdk/inMemory.js')
 
@@ -1181,6 +1181,12 @@ app.whenReady().then(async () => {
   ui = new WebContentsView({ webPreferences: { ...prefs, sandbox: false } }); lockScreen(ui.webContents) // not sandboxed: its preload loads the extension toolbar element
   win.contentView.addChildView(ui); ui.webContents.loadFile('ui/arc.html'); const uaReady = readUaMeta(ui.webContents); ui.webContents.on('before-input-event', shortcut)
   peekUi = overlay('peek.html'); edge = overlay('edge.html'); find = overlay('find.html'); panel = overlay('panel.html'); cmd = overlay('cmdbar.html'); hungUi = overlay('hung.html'); askUi = overlay('ask.html'); missionUi = overlay('mission.html'); missionsInit()
+  // the sidebar of the previous session shows at once; the page of the active tab loads once extensions and the ad blocker are ready (below)
+  nextId = Math.max(1, ...(saved.tabs || []).map(t => t.id + 1), ...(saved.folders || []).map(f => f.id + 1), ...downloads.map(d => d.id + 1), ...vault.map(v => v.id + 1))
+  folders = saved.folders || []; archive = saved.archive || []; sidebar = saved.sidebar !== false; space = SPACES[saved.space] ? saved.space : 0
+  tabs = (HEADLESS ? [] : saved.tabs || []).filter(t => SPACES[t.space]).map(t => ({ title: 'New tab', url: '', icon: null, muted: false, pinned: false, fav: false, folder: null, last: Date.now(), ...t, home: t.home ?? (t.pinned || t.folder ? t.url : undefined), view: null, loading: false, asleep: true, error: null }))
+  active = byId(saved.active)?.id ?? tabs[0]?.id ?? null; if (cur()) cur().loading = true
+  edge.setVisible(!sidebar); layout()
   win.on('resize', layout)
   win.on('enter-full-screen', layout); win.on('leave-full-screen', layout) // the page follows the window
   win.on('closed', () => app.quit())
@@ -1410,11 +1416,7 @@ app.whenReady().then(async () => {
   refreshExts()
   await uaReady
   let cap; await Promise.race([privacyReady, new Promise(r => { cap = setTimeout(r, 3000) })]); clearTimeout(cap) // the restored tab waits for the ad blocker, but never more than 3 s
-  // restore the previous session; only the active tab is loaded, the others wake up when selected
-  nextId = Math.max(1, ...(saved.tabs || []).map(t => t.id + 1), ...(saved.folders || []).map(f => f.id + 1), ...downloads.map(d => d.id + 1), ...vault.map(v => v.id + 1))
-  folders = saved.folders || []; archive = saved.archive || []; sidebar = saved.sidebar !== false; space = SPACES[saved.space] ? saved.space : 0
-  tabs = (HEADLESS ? [] : saved.tabs || []).filter(t => SPACES[t.space]).map(t => ({ title: 'New tab', url: '', icon: null, muted: false, pinned: false, fav: false, folder: null, last: Date.now(), ...t, home: t.home ?? (t.pinned || t.folder ? t.url : undefined), view: null, loading: false, asleep: true, error: null }))
-  edge.setVisible(!sidebar); restored = true; missions.restore()
+  restored = true; missions.restore()
   tabs.length ? activate(byId(saved.active)?.id ?? tabs[0].id) : newTab()
   layout(); stack(); sweep(); setInterval(sweep, 60e3).unref()
   gitRefresh(); setInterval(gitRefresh, 5 * 60e3).unref()

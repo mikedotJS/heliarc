@@ -655,8 +655,8 @@ const CHROME_OBJ = `(() => { // Electron leaves window.chrome empty, Chrome does
 function chromeIdentity(wc) {
   if (!uaMeta || wc.isDestroyed() || ['backgroundPage', 'remote'].includes(wc.getType())) return // !uaMeta: Heliarc's own screens, made before it is read
   wc.heliarcIdentity = { userAgent: app.userAgentFallback, ...(settings.fingerprint && { userAgentMetadata: uaMeta }) } // lib/devtools.js puts it back after its device mode
-  const d = wc.debugger, setUp = async session => { // the page, then each frame from another site (Cloudflare's check runs in one) and each worker, before they run anything
-    try { await Promise.all([d.sendCommand('Emulation.setUserAgentOverride', wc.heliarcIdentity, session), d.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: CHROME_OBJ, runImmediately: true }, session), d.sendCommand('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, session)].map(p => p.catch(() => {}))) }
+  const d = wc.debugger, setUp = async session => { // the page, then each frame from another site (Cloudflare's check runs in one) and each worker, before they run anything. Page.enable: without it the script is lost once the tab moves to another site (Google sign-in from Railway: "browser not secure")
+    try { await Promise.all([d.sendCommand('Emulation.setUserAgentOverride', wc.heliarcIdentity, session), d.sendCommand('Page.enable', {}, session), d.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: CHROME_OBJ, runImmediately: true }, session), d.sendCommand('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, session)].map(p => p.catch(() => {}))) }
     finally { if (session) d.sendCommand('Runtime.runIfWaitingForDebugger', {}, session).catch(() => {}) } // never leave a frame paused
   }
   try {

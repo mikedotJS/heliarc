@@ -139,36 +139,122 @@ if (window === top && /(^|\.)youtube\.com$/.test(location.hostname)) {
   }
 }
 
-// Experimental: clickbait and ragebait fade away on YouTube, Reddit and X (each one switched on in Settings). The page shows as usual; titles
-// and posts near the screen are sent in groups, and a card goes once its verdict comes back. These sites reuse their cards for other content,
-// so a card is judged again when its text changes.
-const BAIT = [
-  { site: 'youtube', host: /(^|\.)youtube\.com$/, cards: 'ytd-rich-item-renderer, ytd-video-renderer, ytd-compact-video-renderer, ytd-grid-video-renderer, ytd-reel-item-renderer, yt-lockup-view-model, ytm-shorts-lockup-view-model',
-    text: c => c.querySelector('#video-title, .yt-lockup-metadata-view-model__title, h3')?.textContent },
-  { site: 'reddit', host: /(^|\.)reddit\.com$/, cards: 'article:has(shreddit-post), shreddit-post:not(article shreddit-post)', text: c => (c.matches('shreddit-post') ? c : c.querySelector('shreddit-post'))?.getAttribute('post-title') },
-  { site: 'x', host: /(^|\.)(x|twitter)\.com$/, cards: '[data-testid=cellInnerDiv]:has(article[data-testid=tweet])', text: c => c.querySelector('[data-testid=tweetText]')?.innerText },
-].find(b => b.host.test(location.hostname))
-if (window === top && BAIT) {
-  const textOf = c => (BAIT.text(c) || '').trim().slice(0, 300)
-  let wanted = new Map(), timer = null, off = false
-  const hide = c => c.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(.97)' }], { duration: 220, easing: 'ease-out' }).finished.then(() => { if (c.dataset.heliarcBait) c.style.display = 'none' }, () => {})
-  const flush = async () => {
-    timer = null; const asked = wanted; wanted = new Map()
-    const out = await ipcRenderer.invoke('bait:judge', BAIT.site, [...asked.keys()]).catch(() => ({}))
-    if (out === null) { off = true; io.disconnect(); mo.disconnect(); return }
-    for (const [t, cards] of asked) if (out[t]) cards.forEach(c => { if (c.dataset.heliarcTitle === t && !c.dataset.heliarcBait) { c.dataset.heliarcBait = out[t]; hide(c) } })
+// Filters: posts that match what the user doesn't want to see fade away (lib/filters.js judges them). The page shows as usual; the posts near the screen are
+// sent in groups, and one goes once its verdict comes back. These sites reuse their cards for other content, so a card is judged again when it changes.
+if (window === top && /^https?:$/.test(location.protocol)) {
+  // <lists> (also run on real pages by scratch/filter-probe/lists.js)
+  const gone = new WeakSet(), seen = c => c.offsetHeight > 0 || gone.has(c) // gone: the cards a filter hid. A list in a column the site doesn't display is not one
+  const tidy = (s, n = 300) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, n)
+  const bigPic = c => { let best = '', size = 60 * 60; for (const i of c.querySelectorAll('img, faceplate-img')) { const s = i.clientWidth * i.clientHeight, u = i.currentSrc || (i.matches('faceplate-img') && i.getAttribute('src')); if (s >= size && u) { best = u; size = s } } return best || c.querySelector('video[poster]')?.poster || '' }
+  const codeOf = c => (c.matches('a[href]') ? c : c.querySelector('a[href*="/p/"], a[href*="/reel/"]'))?.getAttribute('href')?.match(/\/(?:p|reel)\/([\w-]+)/)?.[1]
+  const SITE = [
+    { host: /(^|\.)youtube\.com$/, cards: 'ytd-rich-item-renderer, ytd-video-renderer, ytd-compact-video-renderer, ytd-grid-video-renderer, ytd-reel-item-renderer, yt-lockup-view-model, ytm-shorts-lockup-view-model',
+      text: c => c.querySelector('#video-title, .yt-lockup-metadata-view-model__title, h3')?.textContent, pic: c => { const v = c.querySelector('a[href*="/watch?v="], a[href*="/shorts/"]')?.getAttribute('href').match(/(?:v=|shorts\/)([\w-]{11})/)?.[1]; return v ? `https://i.ytimg.com/vi/${v}/mqdefault.jpg` : '' } },
+    { host: /(^|\.)reddit\.com$/, skip: /^\/(message|chat|mail|notifications|settings)\b/, else: () => { // its search results, then whatever list the page shows; never the messages
+        const l = around([...document.querySelectorAll('main [data-testid=post-title]')]); return l.length ? l.map(([c, t]) => { const title = tidy(t.getAttribute('aria-label') || t.textContent); return [c, tidy([title, ...c.innerText.split('\n').map(x => x.trim()).filter(x => x.length > 25 && !/^\d/.test(x) && x !== title)].join('. '))] }) : findCards() },
+      cards: 'article:has(shreddit-post), shreddit-post:not(article shreddit-post), #siteTable > .thing.link', text: c => (c.matches('shreddit-post') ? c : c.querySelector('shreddit-post'))?.getAttribute('post-title') || c.querySelector('a.title')?.textContent,
+      pic: c => c.querySelector('shreddit-player[poster], shreddit-player-2[poster]')?.getAttribute('poster') || bigPic(c), gif: c => c.querySelector('shreddit-player[gif], shreddit-player-2[gif]')?.getAttribute('src') }, // the cover of a video; a GIF is a short silent clip
+    { host: /(^|\.)(x|twitter)\.com$/, cards: '[data-testid=cellInnerDiv]:has(article[data-testid=tweet])', text: c => c.querySelector('[data-testid=tweetText]')?.innerText, pic: c => c.querySelector('[data-testid=tweetPhoto] img')?.currentSrc || c.querySelector('video[poster]')?.poster || '', gif: c => c.querySelector('video[poster*="/tweet_video_thumb/"]')?.poster.replace(/\/tweet_video_thumb\/([\w-]+).*/, '/tweet_video/$1.mp4').replace('pbs.twimg.com', 'video.twimg.com'), secret: c => !!c.querySelector('[data-testid=icon-lock]') }, // the padlock of a protected account
+    { host: /(^|\.)instagram\.com$/, skip: /^\/(direct|accounts|stories)\b/, cards: 'main article, main a[href*="/p/"]:has(img):not(article a), main a[href*="/reel/"]:has(img):not(article a)', pic: bigPic, code: codeOf, // the feed, and the grids of a profile or Explore
+      who: c => (c.matches('article') ? c.querySelector('header a[href], a[role=link][href]')?.getAttribute('href') : location.pathname)?.match(/^\/([\w.]+)\/(?:reels\/|tagged\/)?$/)?.[1],
+      text: c => [c.matches('article') && c.querySelector('header')?.innerText, [...c.querySelectorAll('h1, span[dir=auto]')].map(e => e.innerText).sort((a, b) => b.length - a.length)[0], [...c.querySelectorAll('img[alt]')].map(i => i.alt).sort((a, b) => b.length - a.length)[0]].filter(Boolean).map(s => tidy(s, 200)).join(' | ') },
+  ].find(s => s.host.test(location.hostname))
+  const around = titles => { // the block around each title: as far up as it holds no other title
+    const count = new Map(); for (const t of titles) for (let e = t; e && e !== document.body; e = e.parentElement) count.set(e, (count.get(e) || 0) + 1)
+    return titles.map(t => { let c = t.closest('a[href]') || t; while (c.parentElement && c.parentElement !== document.body && count.get(c.parentElement) === 1 && !c.parentElement.matches('main, [role=main]') && fits(c.parentElement)) c = c.parentElement; return [c, t] }).filter(([c]) => seen(c) && (count.get(c) === 1 || c.matches('a')))
   }
-  const io = new IntersectionObserver(es => es.forEach(e => {
-    if (!e.isIntersecting || off) return; io.unobserve(e.target)
-    const t = e.target.dataset.heliarcTitle; if (!t) return
-    wanted.has(t) ? wanted.get(t).push(e.target) : wanted.set(t, [e.target]); timer ??= setTimeout(flush, 150)
-  }), { rootMargin: '800px 0px' })
-  const scan = () => document.querySelectorAll(BAIT.cards).forEach(c => {
-    const t = textOf(c); if (t === (c.dataset.heliarcTitle || '')) return
-    c.dataset.heliarcTitle = t; if (c.dataset.heliarcBait) { delete c.dataset.heliarcBait; c.style.display = '' } // a reused card shows its new content
-    io.unobserve(c); if (t) io.observe(c)
-  })
+  const fits = c => c.offsetHeight < innerHeight * 1.5 && c.textContent.length < 6000
+  // any other site: a list is at least 4 blocks with one linked title each, or the groups of look-alike neighbours that each hold a long link
+  const findCards = () => {
+    const out = t => t.closest('nav, footer, [role=navigation], [role=dialog], form')
+    const titles = [...document.querySelectorAll('h1, h2, h3, h4, [role=heading]')].filter(t => tidy(t.textContent).length >= 12 && (t.closest('a[href]') || t.querySelector('a[href]') || t.closest('article')?.querySelector('a[href]')) && !out(t))
+    const cards = around(titles).map(([c, t]) => { const p = [...c.querySelectorAll('p')].map(x => tidy(x.textContent)).sort((a, b) => b.length - a.length)[0]; return [c, tidy(tidy(t.textContent) + (p ? '. ' + p : ''))] })
+    if (cards.length >= 4) return cards
+    const found = new Set()
+    for (const box of new Set([...document.querySelectorAll('a[href]')].flatMap(a => [a.parentElement, a.parentElement?.parentElement, a.parentElement?.parentElement?.parentElement, a.closest('tr')?.parentElement, a.closest('li')?.parentElement, a.closest('li')?.parentElement?.parentElement?.closest('ul, ol')]))) {
+      if (!box || box.children.length < 5 || out(box)) continue
+      const kinds = Map.groupBy([...box.children], c => c.tagName + '.' + c.className)
+      for (const g of kinds.values()) if (g.length >= 5) {
+        const l = g.filter(c => seen(c) && fits(c)).map(c => [c, [...(c.matches('a') ? [c] : c.querySelectorAll('a[href]'))].map(a => tidy(a.textContent)).sort((a, b) => b.length - a.length)[0] || '']).filter(([, t]) => t.length >= 15), sum = l.reduce((n, [, t]) => n + t.length, 0)
+        if (l.length >= 5 && l.length >= g.length / 2 && sum / l.length >= 18) l.forEach(([c]) => found.add(c)) // shorter links are menus and "12 comments"
+      }
+    }
+    const inside = new Map(); for (const c of found) for (let e = c.parentElement; e; e = e.parentElement) if (found.has(e)) inside.set(e, (inside.get(e) || 0) + 1)
+    const kept = new Set([...found].filter(c => !(inside.get(c) > 1))) // a section that holds several cards is not a card
+    return [...kept].filter(c => { for (let e = c.parentElement; e; e = e.parentElement) if (kept.has(e)) return false; return true }).map(c => [c, tidy(c.innerText.replace(/^\s*\d+\.\s*/, ''))])
+  }
+  const listCards = () => { if (!SITE) return findCards(); if (SITE.skip?.test(location.pathname)) return []; const l = [...document.querySelectorAll(SITE.cards)].map(c => [c, tidy(SITE.text(c))]); return l.length ? l : SITE.else?.() || [] }
+  // </lists>
+
+  let st = { v: 0, watch: false, look: false, preview: false, pics: false }, wanted = new Set(), timer = null, retry = null, at = location.pathname, over = null, frame = null, reported = '', fresh = false
+  const cards = new Map(), hid = new Map(), asking = () => st.watch || st.preview // cards: element -> { k, post, ans, asked, anim }; hid: what was hidden on this page, kept when the site drops the card while scrolling
+  const rawOf = c => c.textContent + '|' + c.querySelector('img')?.src // a hidden card doesn't read the same (no line breaks, no picture size): this tells whether the site really changed it
+  const show = (c, e) => { if (e.off) { e.off = false; gone.delete(c); c.style.removeProperty('display'); c.animate([{ opacity: 0, transform: 'scale(.97)' }, { opacity: 1, transform: 'none' }], { duration: 220, easing: 'ease-out' }) } }
+  const hide = (c, e) => { if (e.off) return; e.off = true; gone.add(c); e.raw = rawOf(c); c.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(.97)' }], { duration: 220, easing: 'ease-out' }).finished.then(() => { if (e.off) c.style.setProperty('display', 'none', 'important') }, () => {}) }
+  const dim = (c, e, on) => { if (on && !e.anim) e.anim = c.animate({ opacity: .28, filter: 'grayscale(1)' }, { duration: 200, fill: 'forwards' }); else if (!on && e.anim) { e.anim.cancel(); e.anim = null } }
+  const paint = (c, e) => { const a = asking() ? e.ans : null; a?.hide ? hide(c, e) : show(c, e); dim(c, e, !!(st.preview && a?.mark && !a.hide)) }
+  const report = () => { // what the panel and the sidebar show; sent only when it changed
+    const es = [...cards.values()], done = es.filter(e => e.ans), r = { v: st.v, n: cards.size, judged: done.filter(e => !e.ans.hide).length, marks: st.preview ? done.filter(e => e.ans.mark && !e.ans.hide).length : 0, priv: done.filter(e => e.ans.priv).length, failed: es.some(e => e.failed), pending: asking() && (fresh || es.some(e => e.busy)), hits: st.watch ? [...hid.values()].slice(-100) : [] }
+    const s = JSON.stringify(r); if (s !== reported) { reported = s; ipcRenderer.send('filter:report', r) }
+  }
+  const flush = async () => {
+    timer = null; const asked = [...wanted].filter(c => cards.has(c)).map(c => [c, cards.get(c)]), v = st.v; wanted = new Set(); if (!asked.length || !asking()) return report()
+    report()
+    await Promise.all(Array.from({ length: Math.ceil(asked.length / 10) }, async (_, i) => { // ten at a time, so the first verdicts don't wait for the last picture
+      const part = asked.slice(i * 10, i * 10 + 10), out = await ipcRenderer.invoke('filter:judge', part.map(([, e]) => e.post)).catch(() => []); if (v !== st.v || !out) return
+      part.forEach(([c, e], j) => { if (cards.get(c) !== e) return; const a = out[j]; e.busy = false; if (!a || a.wait) e.failed = true; if (a) { e.ans = a; a.hide ? hid.set(a.h, { h: a.h, text: e.post.text, by: a.by }) : hid.delete(a.h); paint(c, e) } }); report()
+    }))
+    if (v === st.v && asked.some(([, e]) => e.failed)) { clearTimeout(retry); retry = setTimeout(() => { for (const [c, e] of cards) if (e.failed) want(c) }, 30000) }
+    report()
+  }
+  const want = c => { const e = cards.get(c); if (!e) return; e.asked = e.busy = true; e.failed = false; wanted.add(c); timer ??= setTimeout(flush, 120) }
+  const io = new IntersectionObserver(es => { fresh = false; es.forEach(x => { if (x.isIntersecting && asking()) { io.unobserve(x.target); want(x.target) } }); report() }, { rootMargin: '800px 0px' })
+  const watch = c => { io.unobserve(c); io.observe(c); fresh = asking() } // the observer answers for every card it starts to watch: until then, nobody knows yet which ones are near the screen
+  const scan = () => {
+    if (!asking() && !st.look) return
+    if (location.pathname !== at) { at = location.pathname; hid.clear() }
+    const now = new Map(listCards()); for (const [c, e] of cards) if (!now.has(c) && !(e.off && c.isConnected)) { io.unobserve(c); show(c, e); dim(c, e, false); cards.delete(c) }
+    for (const [c, text] of now) {
+      if (cards.get(c)?.off && rawOf(c) === cards.get(c).raw) continue
+      const pic = st.pics ? (SITE?.pic || bigPic)(c) : '', k = text + '\n' + pic.split('?')[0], e = cards.get(c); if (e && (e.k === k || (e.off && !text))) continue
+      if (e) { show(c, e); dim(c, e, false) } // a reused card shows its new content
+      cards.set(c, { k, post: { text, pic, gif: st.pics && SITE?.gif?.(c) || '', who: SITE?.who?.(c), code: SITE?.code?.(c), secret: !!SITE?.secret?.(c) } }); io.unobserve(c); if (text || pic) watch(c)
+    }
+    report()
+  }
   let scanning = false
   const mo = new MutationObserver(() => { if (!scanning) { scanning = true; setTimeout(() => { scanning = false; scan() }, 300) } }) // these pages change all the time: one look every 300 ms at most
-  addEventListener('DOMContentLoaded', () => { scan(); mo.observe(document.body, { childList: true, subtree: true, characterData: true }) })
+  const update = s => {
+    const was = st; st = s; fresh = false; wanted.clear(); clearTimeout(retry)
+    if (!asking() && !st.look) { mo.disconnect(); for (const [c, e] of cards) { io.unobserve(c); show(c, e); dim(c, e, false) } cards.clear(); hid.clear(); drawOver(); return report() }
+    if (was.pics !== st.pics) cards.forEach(e => { e.k = null })
+    mo.observe(document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['src', 'poster', 'post-title'] })
+    hid.clear(); for (const [c, e] of cards) { if (e.asked && asking()) want(c); else { e.ans = null; e.asked = e.busy = false; paint(c, e); if (e.post.text || e.post.pic) watch(c) } }
+    scan(); drawOver(); report()
+  }
+  // the preview, drawn over the page without touching it: an outline and a button on each post that would go, and "Hide this too" on the one under the mouse
+  const css = (e, s) => { e.style.cssText = 'all:initial;font:500 13px/1.2 system-ui,sans-serif;' + s; return e }, pills = new Map()
+  addEventListener('pointermove', e => { if (st.preview && e.target !== over?.host) hover = [...cards.keys()].find(c => c.contains(e.target)) || null }, { passive: true, capture: true })
+  let hover = null
+  const pill = c => {
+    const box = css(document.createElement('div'), 'position:fixed;box-sizing:border-box;border-radius:12px;pointer-events:none'), row = css(document.createElement('div'), 'position:absolute;top:10px;left:10px;right:10px;display:flex;flex-wrap:wrap;gap:6px;justify-content:space-between')
+    const tag = css(document.createElement('span'), 'background:#4a56d0;color:#fff;border-radius:99px;padding:6px 11px'), b = css(document.createElement('button'), 'background:#fff;color:#1b1b22;border-radius:8px;padding:6px 11px;cursor:pointer;pointer-events:auto;box-shadow:0 2px 10px rgba(0,0,0,.35);margin-left:auto'); tag.textContent = 'Would be hidden'
+    b.addEventListener('focus', () => { b.style.outline = '2px solid #7c8cff'; b.style.outlineOffset = '2px' }); b.addEventListener('blur', () => { b.style.outline = 'none' })
+    b.addEventListener('click', e => { const a = cards.get(c)?.ans; if (e.isTrusted && a) { b.textContent = 'One moment…'; ipcRenderer.send('filter:fix', a.h) } }); row.append(tag, b); box.append(row); over.root.append(box); return { box, tag, b }
+  }
+  function drawOver() {
+    cancelAnimationFrame(frame); if (!st.preview) { over?.host.remove(); over = null; pills.clear(); return }
+    if (!over) { const host = css(document.createElement('div'), 'position:fixed;inset:0;z-index:2147483647;pointer-events:none'); over = { host, root: host.attachShadow({ mode: 'closed' }) } } if (!over.host.isConnected) document.documentElement.append(over.host)
+    const on = new Set()
+    for (const [c, e] of cards) {
+      const a = e.ans; if (!a || a.hide || a.priv || !(a.mark || a.fixed || c === hover)) continue
+      const r = c.getBoundingClientRect(); if (r.bottom < 0 || r.top > innerHeight || !r.width) continue
+      const p = pills.get(c) || pill(c), label = a.mark ? a.fixed ? 'Undo' : 'Keep this one' : a.fixed ? 'Kept. Undo' : 'Hide this too'; pills.set(c, p); on.add(c)
+      Object.assign(p.box.style, { left: r.left - 4 + 'px', top: r.top - 4 + 'px', width: r.width + 8 + 'px', height: r.height + 8 + 'px', border: a.mark ? '2px solid #7c8cff' : '2px solid transparent' }); p.tag.style.display = a.mark ? 'block' : 'none'; if (p.label !== label || p.a !== a) { p.label = p.b.textContent = label; p.a = a }
+    }
+    for (const [c, p] of pills) if (!on.has(c)) { p.box.remove(); pills.delete(c) }
+    frame = requestAnimationFrame(drawOver)
+  }
+  ipcRenderer.on('filter:update', (_, s) => document.body && update(s))
+  addEventListener('DOMContentLoaded', () => ipcRenderer.invoke('filter:hello').then(s => s && s.v >= st.v && update(s), () => {}))
 }

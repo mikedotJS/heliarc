@@ -48,14 +48,14 @@ const ago = at => { const m = Math.round((at - Date.now()) / 6e4); return Math.a
 const SECTIONS = [['downloads', 'Downloads', 'download'], ['media', 'Media', 'image'], ['archive', 'Archive', 'archive'], ['history', 'History', 'history'], ['passwords', 'Passwords', 'key-round'], ['extensions', 'Extensions', 'puzzle'], ['protections', 'Site protections', 'shield-check'], ['settings', 'Settings', 'settings']]
 const MEDIA = /^(image|video|audio)\//, MEDIAEXT = /\.(png|jpe?g|gif|webp|avif|svg|bmp|mp4|webm|mov|mkv|mp3|wav|ogg|m4a|flac)$/i
 const draft = { btrig: '', burl: '', extin: '', rhost: '', rspace: '0', bsite: '', akey: '', jkey: '', gprov: 'github', ghost: '', gtoken: '', gid: '' } // what is typed in the add forms survives a redraw
-let qt, shown = {}, state = null, section = 'downloads', q = '', data = null, status = 'ready', note = null, recordingFor = null, token = 0, installing = false, working = null, mcpData = null, hlData = null, asData = null, baitData = null, detected = [] // working: the import or update check in progress, its buttons wait for the answer
+let qt, shown = {}, state = null, section = 'downloads', q = '', data = null, status = 'ready', note = null, recordingFor = null, token = 0, installing = false, working = null, mcpData = null, hlData = null, asData = null, jevData = null, detected = [] // working: the import or update check in progress, its buttons wait for the answer
 const fileUrl = p => 'file:///' + p.replace(/\\/g, '/').replace(/^\//, '').split('/').map(encodeURIComponent).join('/').replace(/^([A-Za-z])%3A/, '$1:')
 
 async function load() { // sections that need data from the main process: loading -> ready | error
   if (!['history', 'passwords', 'settings', 'extensions'].includes(section)) { data = null; status = 'ready'; return render() }
   const mine = ++token; status = 'loading'; data = null; paint()
   try {
-    const r = section === 'history' ? await api.call('history', q) : section === 'passwords' ? await api.call('passwords') : section === 'extensions' ? await api.call('extensions') : (detected = await api.call('importDetect'), mcpData = await api.call('mcpInfo'), hlData = await api.call('headlessInfo'), asData = await api.call('assistantInfo'), baitData = await api.call('baitInfo'), await api.call('profile'))
+    const r = section === 'history' ? await api.call('history', q) : section === 'passwords' ? await api.call('passwords') : section === 'extensions' ? await api.call('extensions') : (detected = await api.call('importDetect'), mcpData = await api.call('mcpInfo'), hlData = await api.call('headlessInfo'), asData = await api.call('assistantInfo'), jevData = await api.call('jevInfo'), await api.call('profile'))
     if (mine === token) { data = r; status = 'ready' }
   } catch (e) { if (mine === token) status = 'error' }
   if (mine === token) paint()
@@ -183,13 +183,13 @@ function assistantBlock(st) { // the key is never shown again once saved: only w
     <div class="line"><label>Model<small>Faster is cheaper. Opus handles long, tricky requests best</small></label><select class="ds-select" data-amodel>${Object.entries(MODEL_NAMES).map(([k, n]) => `<option value="${k}" ${k === asData.model ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
     <div class="msg">Heliarc asks you before each click that sends, pays, deletes or publishes, and never types passwords.</div>${msg}`
 }
-function baitBlock(st) { // like the Claude key: kept encrypted, never shown again
-  if (!(st.baitYoutube || st.baitReddit || st.baitX) || !baitData) return ''
+function jevBlock() { // like the Claude key: kept encrypted, never shown again
+  if (!jevData) return ''
   const wait = working === 'jkey'
-  if (!baitData.canEncrypt) return '<div class="msg bad">This system can’t encrypt the key, so Heliarc doesn’t keep it.</div>'
-  const msg = `<div class="msg ${note?.jkey?.error || baitData.error ? 'bad' : note?.jkey ? 'ok' : ''}">${esc(note?.jkey?.error || note?.jkey?.text || (baitData.error ? baitData.error + ': titles stay as they are.' : ''))}</div>`
-  if (!baitData.hasKey) return `<div class="line"><input class="ds-field" id="jkey" type="password" placeholder="Jev API key (typesafe.ai)" value="${esc(draft.jkey)}" style="flex:1" spellcheck="false" autocomplete="off" ${wait ? 'disabled' : ''}><button class="ds-btn sm${wait ? ' is-loading' : ''}" data-a="baitSave" ${wait ? 'disabled' : ''}>${wait ? '<span class="spin"></span>Checking…' : 'Save'}</button></div>${msg}`
-  return `<div class="line"><label>Jev API key<small>Saved, encrypted. It is never shown again</small></label><button class="ds-btn sm" data-a="baitRemove">Remove</button></div>${msg}`
+  if (!jevData.canEncrypt) return '<div class="msg bad">This system can’t encrypt the key, so Heliarc doesn’t keep it.</div>'
+  const msg = `<div class="msg ${note?.jkey?.error || jevData.error ? 'bad' : note?.jkey ? 'ok' : ''}">${esc(note?.jkey?.error || note?.jkey?.text || (jevData.error ? jevData.error + ': posts stay as they are.' : ''))}</div>`
+  if (!jevData.hasKey) return `<div class="line"><input class="ds-field" id="jkey" type="password" placeholder="Jev API key (typesafe.ai)" value="${esc(draft.jkey)}" style="flex:1" spellcheck="false" autocomplete="off" ${wait ? 'disabled' : ''}><button class="ds-btn sm${wait ? ' is-loading' : ''}" data-a="jevSave" ${wait ? 'disabled' : ''}>${wait ? '<span class="spin"></span>Checking…' : 'Save'}</button></div>${msg}`
+  return `<div class="line"><label>Jev API key<small>Saved, encrypted. It is never shown again</small></label><button class="ds-btn sm" data-a="jevRemove">Remove</button></div>${msg}`
 }
 // a blocked site: blocked all the time or on a schedule (days, from, to), with its 5-minute pause; a strict schedule can't be undone while it blocks
 const DAYS = [1, 2, 3, 4, 5, 6, 0], dayName = d => new Intl.DateTimeFormat('en', { weekday: 'short' }).format(new Date(2026, 0, 4 + d)) // 4 January 2026 is a Sunday
@@ -240,12 +240,9 @@ function settings(S) {
     ${headlessBlock()}
     ${toggle('assistant', 'Ask Heliarc, in the command bar', 'Type a sentence (or start with ?) and Heliarc does it in your browser. Uses your own Claude API key, kept encrypted by your system. Your sentence and the pages it reads for that request are sent to Claude, nothing else')}
     ${assistantBlock(st)}</section>
-  <section><h3>Experimental</h3>
-    <div class="msg">Titles and posts near your screen are judged by Jev (typesafe.ai) with your own key, and the ones written to bait clicks or anger fade away. Only public titles and posts are sent, never your account or the Private space. Each one is judged once. Applies to pages opened from now on.</div>
-    ${toggle('baitYoutube', 'Hide clickbait and ragebait on YouTube', 'Videos whose title baits clicks or anger')}
-    ${toggle('baitReddit', 'Hide clickbait and ragebait on Reddit', 'Posts whose title baits clicks or anger')}
-    ${toggle('baitX', 'Hide clickbait and ragebait on X', 'Posts written to bait clicks or anger')}
-    ${baitBlock(st)}</section>
+  <section><h3>Filters</h3>
+    <div class="msg">Say in your own words what you don’t want to see on a site, like “thirst traps” or “politics”: click “Filter this site” at the bottom of the sidebar. Posts near your screen are judged by Jev (typesafe.ai) with your own key: their text, and their picture if the filter looks at pictures. Nothing is sent before you try a filter, and nothing from the Private space.</div>
+    ${jevBlock()}</section>
   <section><h3>Integrations</h3>${gitBlock(S)}</section>
   <section><h3>Search</h3>
     <div class="line"><label>Search engine<small>Used when you type something that isn’t an address</small></label><select class="ds-select" data-engine>${Object.entries(S.engines).map(([k, n]) => `<option value="${k}" ${k === st.searchEngine ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div>
@@ -327,8 +324,8 @@ const ACT = {
   gitRemove: async el => { sure = null; await api.call('gitRemove', el.dataset.id); note = null },
   gitReconnect: el => { const a = state.git.accounts.find(x => x.id === el.dataset.id); if (a) { Object.assign(draft, { gid: a.id, gprov: a.kind, ghost: a.host, gtoken: '' }); note = null; render(); $('#gtoken')?.focus() } },
   gitCancelReconnect: () => { Object.assign(draft, { gid: '', ghost: '', gtoken: '' }); note = null; render() },
-  baitSave: () => work('jkey', 'jkey', 'Checking…', async () => { const r = await api.call('baitSetKey', draft.jkey); if (r.error) return r; draft.jkey = ''; baitData = await api.call('baitInfo'); return { text: 'Key saved ✓' } }, 'Couldn’t check the key. Try again.'),
-  baitRemove: async () => { await api.call('baitRemoveKey'); baitData = await api.call('baitInfo'); note = null; render() },
+  jevSave: () => work('jkey', 'jkey', 'Checking…', async () => { const r = await api.call('jevSetKey', draft.jkey); if (r.error) return r; draft.jkey = ''; jevData = await api.call('jevInfo'); return { text: 'Key saved ✓' } }, 'Couldn’t check the key. Try again.'),
+  jevRemove: async () => { await api.call('jevRemoveKey'); jevData = await api.call('jevInfo'); note = null; render() },
   assistantRemove: async () => { await api.call('assistantRemoveKey'); asData = await api.call('assistantInfo'); note = null; render() },
   hlStart: async () => { working = 'headless'; render(); try { const r = await api.call('headlessStart'); note = r.error ? { hl: r.error } : null; if (!r.error) hlData = r } finally { working = null; render() } },
   hlStop: async () => { working = 'headless'; render(); try { const r = await api.call('headlessStop'); note = r.error ? { hl: r.error } : null; if (!r.error) hlData = r } finally { working = null; render() } },

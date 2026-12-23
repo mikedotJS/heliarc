@@ -19,6 +19,9 @@ const PAGES = {
   '/late': '<title>Late</title><script>setTimeout(() => document.body.append("Built late"), 900)</script>',
   '/risky':'<title>Risky</title><button id=d onclick="window.hit = 1">Delete account</button><button id=ok onclick="window.safe = 1">Save draft</button>',
   '/done': '<title>Done</title>ok',
+  '/links': '<title>Links</title><ul style="display:none">' + Array.from({ length: 8 }, (_, i) => `<li><a href="/second?h${i}">A long link in a column that is not displayed SPORTY ${i}</a></li>`).join('') + '</ul><ul id=u>' + ['Cup final tonight SPORTY', 'A quiet lake at dawn', 'Bread, the third day', 'A cat asleep in a box', 'Trains to the north', 'Old maps of the city'].map((t, i) => `<li id=l${i}><div>${i + 1}.</div><div><a href="/second?${i}">${t}</a></div><div>by someone</div></li>`).join('') + '</ul>',
+  '/gifs': '<title>Gifs</title>' + ['A wall being painted', 'A plain wall', 'A door', 'A window', 'A roof'].map((t, i) => `<article id=g${i}><h3><a href="/second?${i}">${t} today</a></h3>${i < 1 ? '<img src="/anim.gif" width=120 height=120>' : ''}</article>`).join(''),
+  '/posts': '<title>Posts</title><body style="margin:0;font:16px sans-serif">' + ['Cup final tonight SPORTY', 'A quiet lake', 'Transfer news SPORTY', 'Bread, day three', 'Jogging in the park MAYBE', 'A cat in a box'].map((t, i) => `<article id=a${i} style="height:150px;margin:10px"><h3><a href="/second?${i}">${t}</a></h3>${i === 1 ? '<img src="/photo.png" width=120 height=120>' : ''}</article>`).join(''),
   '/darktop': '<title>Dark top</title><body style="margin:0;background:#112233;color:#fff"><p>night</p>',
   '/profile': '<title>Profile</title><form><input id=em autocomplete=email><input id=fn autocomplete=given-name><input id=ci autocomplete=address-level2></form>',
   '/video': VIDEO,
@@ -43,6 +46,8 @@ module.exports = async (a, ok) => {
     const u = q.url.split('?')[0]
     if (u === '/file.bin') { r.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment; filename="data.bin"', 'Content-Length': 200000 }); return r.end(Buffer.alloc(200000, 7)) }
     if (u === '/pic.png') { r.writeHead(200, { 'Content-Type': 'image/png', 'Content-Disposition': 'attachment; filename="pic.png"' }); return r.end(PNG) }
+    if (u === '/anim.gif') { r.writeHead(200, { 'Content-Type': 'image/gif' }); return r.end(Buffer.from('R0lGODlhUABQAIEAAP///wAA/wAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQACgAAACwAAAAAUABQAAAIgwADABhIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjyBDihxJsqTJkyhTqlzJsqXLlzBjypxJs6bNmzhz6tzJs6fPn0CDCh1KtKjRo0iTKl3KtKnTp1CjSp1KtarVq1izat3KtavXr2DDih1LtqzZs2jTql3Ltq3bt3DjIg0IACH5BAEKAAIALAAAAAACAAEAgf///wAA/wAAAAAAAAgFAAEECAgAIfkEAQoAAgAsAQAAAAIAAQCB////AAD/AAAAAAAACAUAAQQICAAh+QQBCgACACwCAAAAAgABAIH///8AAP8AAAAAAAAIBQABBAgIACH5BAEKAAIALAAAAABQAFAAgf8AAAAA/wAAAAAAAAiEAAEIBBBgoMGDCBMqXMiwocOHECNKnEixosWLGDNq3Mixo8ePIEOKHEmypMmTKFOqXMmypcuXMGPKnEmzps2bOHPq3Mmzp8+fQIMKHUq0qNGjSJMqXcq0qdOnUKNKnUq1qtWrWLNq3cq1q9evYMOKHUu2rNmzaNOqXcu2rdu3cOPKRRoQACH5BAEKAAIALAQAAAACAAEAgf8AAAAA/wAAAAAAAAgFAAEECAgAOw==', 'base64')) } // six images, white then red for the last two
+    if (u === '/photo.png') { r.writeHead(200, { 'Content-Type': 'image/png' }); return r.end(fs.readFileSync(path.join(__dirname, 'shot-page.png'))) }
     if (u === '/secret') { if (q.headers.authorization !== 'Basic ' + Buffer.from('mike:pw').toString('base64')) { r.writeHead(401, { 'WWW-Authenticate': 'Basic realm="Test area"' }); return r.end('no') } r.writeHead(200, { 'Content-Type': 'text/html' }); return r.end('<title>Welcome</title>welcome') }
     if (u === '/embed3p') { r.writeHead(200, { 'Content-Type': 'text/html' }); return r.end(`<title>Embed</title><img src="http://localhost:${server.address().port}/tpcookie">`) }
     if (u === '/tpcookie') { tpSent = q.headers.cookie || ''; r.writeHead(200, { 'Content-Type': 'image/png', 'Set-Cookie': ['tp=1; Path=/; SameSite=None; Secure', 'tpp=1; Path=/; SameSite=None; Secure; Partitioned'] }); return r.end(PNG) } // what an embedded tracker sends, and a partitioned cookie (CHIPS) like Claude's artifacts use
@@ -1115,6 +1120,68 @@ module.exports = async (a, ok) => {
     const stopped = cli('stop'); ok('the command stops it', stopped.code === 0 && /stopped/.test(stopped.out) && !(await hl.info()).running, stopped.out)
     ok('and it says so', cli('status').code === 3 && !fs.existsSync(path.join(process.env.HELIARC_HEADLESS_DATA, 'headless.json')))
     delete process.env.HELIARC_HEADLESS_PORT
+  })
+
+  await section('filters in the user\'s own words', async () => {
+    const { safeStorage } = require('electron'), real = ['encryptString', 'decryptString', 'isEncryptionAvailable'].map(k => [k, safeStorage[k]]) // this computer may not be able to encrypt: the test key needs no secrecy
+    Object.assign(safeStorage, { encryptString: x => Buffer.from(x), decryptString: b => b.toString(), isEncryptionAvailable: () => true })
+    const F = S.filters, was = { ...F.cfg }, asked = []; let down = false, reds = null
+    const jev = http.createServer(async (q, r) => {
+      if (q.url.startsWith('/oembed')) { const pub = q.url.includes('PUBLIC'); r.writeHead(pub ? 200 : 404); return r.end(JSON.stringify(pub ? { author_name: 'open.account' } : { message: 'No Media Match' })) }
+      let b = ''; for await (const x of q) b += x; const j = JSON.parse(b); if (down) { r.writeHead(500); return r.end() } asked.push(j)
+      r.writeHead(200, { 'Content-Type': 'application/json' }); r.end(JSON.stringify({ answers: Object.fromEntries(Object.entries(j.questions).map(([k, x]) => [k, { type: 'noul', noul: reds && Object.entries(j.assets || {}).some(([ref, p]) => x.instructions.includes(ref) && reds(p.data_base64)) ? .95 : /Text of the post: "[^"]*SPORTY/.test(x.instructions) ? .95 : /MAYBE/.test(x.instructions) ? .5 : .05 }])) }))
+    })
+    await new Promise(r => jev.listen(0, '127.0.0.1', r)); F.cfg.api = `http://127.0.0.1:${jev.address().port}/jev`; F.cfg.instagram = `http://127.0.0.1:${jev.address().port}/oembed`
+    const fu = () => S.filterUi().webContents, say = () => js(fu(), 'document.querySelector("#fp").innerText'), click = sel => js(fu(), `document.querySelector(${JSON.stringify(sel)}).click()`), questions = () => asked.reduce((n, j) => n + Object.keys(j.questions).length, 0)
+    try {
+      S.setJevKey(null); const t = await open('/posts'), wc = t.view.webContents, gone = () => js(wc, '[...document.querySelectorAll("article")].filter(a => getComputedStyle(a).display === "none").map(a => a.id).join()')
+      ok('the sidebar offers to filter the site', await until(async () => (await js(ui(), 'document.querySelector("#filt").innerText')).includes('Filter this site')))
+      await js(ui(), 'document.querySelector("#filt").click()')
+      ok('without a key, the panel asks for it', await until(async () => (await say()).toUpperCase().includes('FIRST, YOUR JEV KEY')), await say())
+      S.setJevKey('test-key-0123456789')
+      ok('the panel finds the list of an unknown site, and warns about private ones', await until(async () => (await js(fu(), '!!document.querySelector("#txt")')) && (await say()).includes('may show private things')), await say())
+      await sleep(500); ok('nothing is sent before a filter is tried', asked.length === 0)
+      await js(fu(), 'const x = document.querySelector("#txt"); x.value = "ball games"; x.dispatchEvent(new Event("input", { bubbles: true }))'); await js(fu(), 'window.early = false; new MutationObserver(() => { early ||= document.querySelector("#fp").innerText.includes("Nothing matches") }).observe(document.querySelector("#fp"), { childList: true, subtree: true })'); await click('#go')
+      ok('trying it says how many would go', await until(async () => /2 of 6 items would go/.test(await say())), await say())
+      ok('and hides nothing yet', await until(async () => await js(wc, 'getComputedStyle(a0).opacity') < .5) && await gone() === '' && await js(wc, 'getComputedStyle(a1).opacity') === '1', await gone())
+      ok('and never says "nothing matches" while Jev is still looking', !await js(fu(), 'early'))
+      const n = questions(); await click('[data-a=level][data-v=wide]')
+      ok('a wider setting adds the close ones without asking Jev again', await until(async () => /3 of 6/.test(await say())) && questions() === n, await say()); await click('[data-a=level][data-v=balanced]'); await until(async () => /2 of 6/.test(await say()))
+      const at = JSON.parse(await js(wc, '(() => { const r = a2.getBoundingClientRect(); return JSON.stringify([Math.round(r.right - 60), Math.round(r.top + 18)]) })()')), z = wc.getZoomFactor()
+      for (const type of ['mouseMove', 'mouseDown', 'mouseUp']) wc.sendInputEvent({ type, x: Math.round(at[0] * z), y: Math.round(at[1] * z), button: 'left', clickCount: 1 })
+      ok('"Keep this one" on the page keeps the post', await until(async () => /1 of 6/.test(await say()) && /1 correction/.test(await say())), await say())
+      ok('and Jev gets it as an example', asked.some(j => Object.values(j.questions).some(x => x.criteria.false.includes('Transfer news'))))
+      await click('[data-a=save]')
+      ok('turned on, the matching post goes', await until(async () => await gone() === 'a0'), await gone())
+      ok('the sidebar counts it', await until(async () => (await js(ui(), 'document.querySelector("#filt").innerText')).includes('1 item hidden')))
+      await js(wc, 'document.body.append(Object.assign(document.createElement("article"), { id: "late", innerHTML: "<h3><a href=/x>Late match report SPORTY</a></h3>" }))')
+      ok('a post that arrives later goes too', await until(async () => await gone() === 'a0,late'), await gone())
+      await js(wc, 'document.querySelector("#late a").textContent = "A poem about rain"')
+      ok('a card the site reuses shows its new content', await until(async () => await gone() === 'a0'), await gone())
+      const m2 = questions(); wc.reload(); ok('after a reload it is hidden again, from memory', await until(async () => !t.loading && await gone() === 'a0') && questions() === m2, (await gone()) + ' ' + (questions() - m2))
+      await until(async () => js(fu(), '!!document.querySelector("[data-a=seen]")')); await click('[data-a=seen]'); await click('[data-a=back]')
+      ok('"Show it again" brings it back', await until(async () => await gone() === ''), await gone())
+      S.settings().filters[0].ex = {}; await click('[data-a=toggle]'); await sleep(200); await click('[data-a=toggle]'); ok('off and on again', await until(async () => await gone() === 'a0,a2'), await gone())
+      await click('[data-a=del]'); ok('deleted, everything is back', await until(async () => await gone() === '' && !S.settings().filters.length), await gone())
+      await click('[data-a=undo]'); ok('undo brings the filter back', await until(async () => await gone() === 'a0,a2'), await gone())
+      await snap(S.filterUi(), 'filters')
+      { const l = await open('/links'), lw = l.view.webContents, hid = () => js(lw, '[...u.children].filter(x => getComputedStyle(x).display === "none").map(x => x.id).join()')
+        ok('a list without headings is found, not the one in a column that is not displayed', await until(async () => await hid() === 'l0') && !asked.some(j => Object.values(j.questions).some(x => x.instructions.includes('not displayed'))), await hid())
+        const q = questions(); await js(lw, 'window.back = 0; new MutationObserver(() => { if (getComputedStyle(l0).display !== "none") back++ }).observe(l0, { attributes: true }); document.body.append(document.createElement("p")); l3.firstChild.textContent = "9."'); await sleep(900)
+        ok('a hidden post stays hidden when the page moves, and a new rank asks nothing', await hid() === 'l0' && await js(lw, 'back') === 0 && questions() === q, await hid() + ' ' + (questions() - q)); a.closeTab(l.id); a.activate(t.id); await sleep(200) }
+      { const g = await open('/gifs'), gw = g.view.webContents, red = d => { const b = require('electron').nativeImage.createFromBuffer(Buffer.from(d, 'base64')).toBitmap(), i = b.length / 2 + 700 * 4; return b[i + 2] > 200 && b[i + 1] < 90 }, from = asked.length // BGRA
+        reds = red; S.settings().filters = [{ ...S.settings().filters[0], id: 'gif', text: 'red things', pics: true, sites: ['127.0.0.1'], on: true, ex: {} }]; S.push(); gw.reload()
+        ok('a GIF is judged on three moments, and one that matches is enough', await until(async () => await js(gw, 'getComputedStyle(g0).display') === 'none' && await js(gw, 'getComputedStyle(g1).display') !== 'none') && asked.slice(from).some(j => Object.keys(j.assets || {}).length === 3), asked.slice(from).map(j => Object.keys(j.assets || {}).length).join()); reds = null; a.closeTab(g.id); a.activate(t.id); await sleep(200) }
+      down = true; await js(fu(), 'const y = document.querySelector("#txt"); y.value = "poems"; y.dispatchEvent(new Event("input", { bubbles: true }))'); await click('#go')
+      ok('when Jev is down the panel says so and keeps the sentence', await until(async () => (await say()).includes('Jev had a problem') && await js(fu(), 'document.querySelector("#txt").value') === 'poems'), await say()); down = false
+      await click('.note [data-a=try]'); ok('and trying again works', await until(async () => (await say()).includes('Nothing matches so far')), await say())
+      await click('[data-a=pics]'); ok('with pictures on, the picture goes to Jev as a JPEG', await until(async () => asked.some(j => Object.values(j.assets || {}).some(x => x.format === 'jpg' && Buffer.from(x.data_base64, 'base64')[0] === 0xff))))
+      const other = await open('/second'); ok('another tab ends the preview', S.filterTry() === null && await until(async () => (await say()).includes('Nothing to filter on this page')), await say()); a.closeTab(other.id)
+      const before = asked.length, p = await open('/posts', S.SPACES.findIndex(x => x.private)); a.activate(p.id); await sleep(1200)
+      ok('the Private space is never filtered, and nothing from it is sent', asked.length === before && await js(p.view.webContents, 'getComputedStyle(a0).display') !== 'none'); a.closeTab(p.id); a.switchSpace(0)
+      ok('Instagram: a public post may be sent, a private one never', await F.isPublic({ code: 'PUBLIC12345', who: 'open.account' }) && !await F.isPublic({ code: 'PRIVATE1234', who: 'closed' }) && !await F.isPublic({ who: 'closed' }))
+      ok('a subdomain is the same site, twitter.com is X', F.siteOf('m.youtube.com') === 'youtube.com' && F.siteOf('mobile.twitter.com') === 'x.com' && F.siteOf('notyoutube.com') === 'notyoutube.com')
+    } finally { Object.assign(F.cfg, was); S.settings().filters = []; S.setJevKey(null); await js(ui(), 'api.call("filterOpen", false)'); real.forEach(([k, f]) => { safeStorage[k] = f }); jev.close(); reset() }
   })
 
   await section('security: the app\'s own screens are locked down', async () => {

@@ -1,0 +1,116 @@
+<!doctype html><html class="ds-auto"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="script-src file: 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'"><link rel="stylesheet" href="common.css"><script src="icons.js"></script>
+<style>
+  /* Filters: what the user doesn't want to see, in their own words (lib/filters.js). This panel sits right of the page, like missions: write one, see on the page what would go, turn it on */
+  @keyframes rise { from { opacity: 0; transform: translateY(6px) } }
+  html, body { height: 100%; overflow: hidden; background: transparent }
+  #fp { height: 100%; background: var(--panel); border-radius: var(--r-view); display: flex; flex-direction: column; overflow: hidden }
+  .mh { padding: var(--space-4); border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: var(--space-2) } .top { display: flex; align-items: center; gap: var(--space-2) } .top b { flex: 1; font-size: var(--fs-lg); font-weight: 600 } .top > .ic { color: var(--acc) } .mh p, .dimt { color: var(--dim); line-height: 1.45 }
+  .mb { flex: 1; overflow: auto; padding: var(--space-4); display: flex; flex-direction: column; gap: var(--space-5) } .mb > * { flex: none } .mb.in > * { animation: rise var(--dur-ui) var(--ease-out) }
+  .mf { padding: var(--space-3) var(--space-4); border-top: 1px solid var(--line); display: flex; gap: var(--space-2); align-items: center } .mf span.sp { flex: 1 }
+  h5 { margin: 0 0 var(--space-2); font-size: var(--fs-sm); color: var(--dim); font-weight: 600; text-transform: uppercase; letter-spacing: .05em }
+  textarea.ds-field { width: 100%; height: 64px; resize: none; line-height: 1.45; display: block } .wide { width: 100%; margin-top: 10px }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px } .chip { display: inline-flex; gap: 6px; align-items: center; background: var(--hover); border-radius: var(--r-pill); padding: 5px 11px; font-size: var(--fs-sm) } .chip:hover:not(:disabled) { background: var(--sel) } .chip[aria-pressed=true] { background: color-mix(in srgb, var(--acc) 18%, transparent); color: var(--acc) } .chip:disabled { opacity: 1 }
+  .seg { display: flex; background: var(--bg); border-radius: var(--r-md); padding: 3px; gap: 3px } .seg button { flex: 1; padding: 6px; color: var(--dim) } .seg button[aria-pressed=true] { background: var(--sel); color: var(--fg); font-weight: 600 }
+  .opt { display: flex; gap: var(--space-3); align-items: flex-start } .opt div { flex: 1; line-height: 1.45 } .opt small, .flt small { color: var(--dim); display: block; font-size: var(--fs-sm) }
+  .num { font-size: var(--fs-title); font-weight: 600; margin: 6px 0 4px; display: flex; align-items: center; gap: var(--space-2) }
+  .flt { background: var(--bg); border-radius: var(--r-md); padding: var(--space-3); margin-bottom: var(--space-2) } .flt .r { display: flex; align-items: center; gap: 10px } .flt .t { flex: 1; min-width: 0; line-height: 1.4; overflow-wrap: anywhere } .flt.off .t { opacity: .7 }
+  .flt .more { display: flex; gap: 4px; margin: 8px 0 0 -8px } .flt .more button { color: var(--dim); font-size: var(--fs-sm) } .flt .more button:hover { color: var(--fg) }
+  .hid { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 4px } .hid div { display: flex; align-items: center; gap: 8px; padding: 4px 0; font-size: var(--fs-sm) } .hid span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+  .note { display: flex; gap: 10px; background: var(--bg); border-radius: var(--r-md); padding: var(--space-3); line-height: 1.45 } .note > .ic, .note > .spin { margin-top: 2px } .note > div { flex: 1; min-width: 0 } .note.bad > .ic { color: var(--err) } .note.ok > .ic { color: var(--ok) } .note.warn > .ic { color: var(--warn) } .note b { display: block; font-weight: 600 } .note .chips { margin-top: 10px }
+  details { color: var(--dim); line-height: 1.45 } summary { cursor: pointer } details p { margin-top: 6px; overflow-wrap: anywhere } button:focus-visible, summary:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px }
+</style>
+<main id="fp" aria-label="Filters"></main>
+<script>
+const $ = s => document.querySelector(s), esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])), pl = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`
+const LEVELS = { obvious: 'Only obvious', balanced: 'Balanced', wide: 'Anything close' }
+let S = null, text = '', editing = null, seen = null, view = '', jkey = '', keyBusy = false, keyErr = '', keyOk = false, was = '', site = null // what is typed here; editing: the filter being changed; seen: the one whose hidden posts are listed
+// pictures are decoded and shrunk here, for the main process: any format the browser knows, to JPEGs Jev accepts (sides between 280 and 1568 px). A GIF, or the silent clip sites show in its place, gives three moments
+window.toJpegs = async (b64, type) => {
+  const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0)), moments = [1 / 6, 1 / 2, 5 / 6], out = []
+  if (type.startsWith('video/')) {
+    const v = document.createElement('video'), src = URL.createObjectURL(new Blob([bytes], { type })), once = e => new Promise((ok, no) => { v.addEventListener(e, ok, { once: true }); v.addEventListener('error', () => no(new Error('video')), { once: true }) })
+    try { v.muted = true; v.preload = 'auto'; const ready = once('loadeddata'); v.src = src; await ready; for (const m of moments) { const there = once('seeked'); v.currentTime = v.duration * m; await there; out.push(await jpeg(await createImageBitmap(v))) } } finally { v.removeAttribute('src'); v.load(); URL.revokeObjectURL(src) }
+  } else {
+    if (/gif|webp|avif|png/.test(type)) try {
+      const d = new ImageDecoder({ data: bytes, type }); await d.tracks.ready; await d.completed; const n = d.tracks.selectedTrack.frameCount
+      if (n > 1) for (const i of new Set(moments.map(m => Math.floor(n * m)))) { const { image } = await d.decode({ frameIndex: i }); out.push(await jpeg(await createImageBitmap(image))); image.close() }
+      d.close()
+    } catch {} // not animated, or cut short: what was read so far, else its first image
+    if (!out.length) out.push(await jpeg(await createImageBitmap(new Blob([bytes]))))
+  }
+  const good = out.filter(Boolean); return good.length ? good : null
+}
+async function jpeg(img) {
+  const k = Math.min(3, 640 / Math.max(img.width, img.height)), w = Math.round(img.width * k), h = Math.round(img.height * k); if (Math.min(w, h) < 40) return null
+  const c = new OffscreenCanvas(Math.max(280, w), Math.max(280, h)), g = c.getContext('2d'); g.fillRect(0, 0, c.width, c.height); g.drawImage(img, (c.width - w) / 2, (c.height - h) / 2, w, h); img.close()
+  const u = new Uint8Array(await (await c.convertToBlob({ type: 'image/jpeg', quality: .8 })).arrayBuffer()); let s = ''; for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode(...u.subarray(i, i + 8192)); return btoa(s)
+}
+const btn = (a, label, cls = '', off = '') => `<button class="ds-btn ${cls}" data-a="${a}" ${off}>${label}</button>`
+const note = (cls, ic, title, body = '', acts = '') => `<div class="note ${cls}" role="status">${ic === 'spin' ? '<i class="spin"></i>' : icon(ic, 16)}<div><b>${title}</b>${body}${acts ? `<div class="chips">${acts}</div>` : ''}</div></div>`
+const row = (f, local) => {
+  const n = f.hits.length, open = seen === f.id && n
+  return `<div class="flt ${f.on ? '' : 'off'}"><div class="r"><div class="t">${esc(f.text)}<small>${local ? (f.on ? n ? pl(n, S.word) + ' hidden on this page' : 'Nothing hidden on this page yet' : 'Off') + ' · ' : ''}${f.sites.map(s => esc(S.names[s] || s)).join(', ')}</small></div><input type="checkbox" class="ds-switch" data-a="toggle" data-v="${esc(f.id)}" ${f.on ? 'checked' : ''} aria-label="${esc(f.text)}"></div>
+    <div class="more">${n ? `<button data-a="seen" data-v="${esc(f.id)}" aria-expanded="${!!open}">${open ? 'Close the list' : 'See what it hid'}</button>` : ''}${local ? `<button data-a="edit" data-v="${esc(f.id)}">Edit</button>` : ''}<button data-a="del" data-v="${esc(f.id)}">Delete</button></div>
+    ${open ? `<div class="hid">${f.hits.slice().reverse().map(x => `<div><span title="${esc(x.text)}">${esc(x.text || 'A picture')}</span><button class="ds-btn sm" data-a="back" data-v="${esc(f.id)}|${esc(x.h)}">Show it again</button></div>`).join('')}</div>` : ''}</div>`
+}
+let view0 = '' // the state being drawn: a filter being edited leaves the list only while its form shows
+const lists = () => {
+  const mine = S.filters.filter(f => f.sites.includes(S.site) && (f.id !== editing || view0 !== 'list')), other = S.filters.filter(f => !f.sites.includes(S.site))
+  return (mine.length ? `<section><h5>On ${esc(S.name)}</h5>${mine.map(f => row(f, true)).join('')}</section>` : '') + (other.length ? `<section><h5>On other sites</h5>${other.map(f => row(f)).join('')}</section>` : '')
+}
+const keyForm = () => !S.canEncrypt ? note('bad', 'circle-alert', 'No key can be kept here', 'This system can’t encrypt it, so Heliarc doesn’t keep it.')
+  : `<section><h5>First, your Jev key</h5><p class="dimt">Jev (typesafe.ai) reads the ${S.word}s and decides what matches. It runs on your own key.</p><input class="ds-field wide ${keyErr ? 'is-error' : ''}" id="jkey" type="password" placeholder="Jev API key" aria-label="Jev API key" value="${esc(jkey)}" spellcheck="false" autocomplete="off" ${keyBusy ? 'disabled' : ''}><div class="ds-hint" role="status">${keyErr || 'Kept encrypted on this computer, never shown again.'}</div></section>`
+function render() {
+  if (!S) return
+  if (S.site !== site) { site = S.site; editing = seen = null; text = '' } // another site: what was being written here is dropped
+  const d = S.draft, now = S.priv ? 'private' : !S.site ? 'page' : d ? d.ready ? 'preview' : 'trying' : !S.hasKey ? 'key' : S.n === null ? 'look' : !S.n ? 'none' : 'list'
+  view0 = now; let body, foot = '', title = (editing && now === 'list') || d?.id ? 'Edit filter' : 'Filters', sub = `Say what you don’t want to see on ${esc(S.name)}, in your own words.`
+  if (now === 'private') { sub = 'What you don’t want to see, in your own words.'; body = note('', 'eye-off', 'Not in the Private space', 'Nothing from a private page is ever sent, so filters don’t run here.') }
+  else if (now === 'page') { sub = 'What you don’t want to see, in your own words.'; body = note('', 'globe', 'Open a site first', 'Filters work on pages that show a list: posts, videos, articles.') + lists() }
+  else if (now === 'key') { body = keyForm(); foot = S.canEncrypt ? `<span class="sp"></span><button class="ds-btn primary ${keyBusy ? 'is-loading' : ''}" data-a="key" ${keyBusy ? 'disabled' : ''}>${keyBusy ? '<i class="spin"></i>Checking…' : 'Save key'}</button>` : '' }
+  else if (now === 'look') body = note('', 'spin', 'Reading this page', 'Looking for its posts, videos or articles.')
+  else if (now === 'none') body = note('', 'search-x', 'Nothing to filter on this page', 'Filters work on pages that show a list: posts, videos, articles.') + lists()
+  else if (now === 'list') {
+    const u = S.undo
+    body = (S.error ? note('bad', 'wifi-off', esc(S.error), / key$/.test(S.error) ? 'Check it in Settings. Nothing more is hidden until then.' : `Nothing new is hidden for now.${text ? ' Your sentence is still here.' : ''}`, / key$/.test(S.error) ? btn('settings', 'Open Settings', 'sm') : text ? btn('try', 'Try again', 'sm') : '') : '')
+      + (u ? note(u.kind === 'on' ? 'ok' : '', u.kind === 'on' ? 'circle-check' : 'trash-2', u.kind === 'on' ? 'Filter on' : 'Filter deleted', u.kind === 'on' ? u.n ? `${pl(u.n, S.word)} gone from this page. New ones go as you scroll.` : 'It will hide new ones as you scroll.' : `“${esc(u.text)}”`, btn('undo', 'Undo', 'sm')) : keyOk ? note('ok', 'circle-check', 'Key saved', 'Now say what you don’t want to see.') : '')
+      + `<section><h5>What don’t you want to see?</h5><textarea class="ds-field" id="txt" maxlength="300" aria-label="What don’t you want to see?" placeholder="Say it your way: posts that show off, anything about…">${esc(text)}</textarea>${editing ? '' : `<div class="chips" style="margin-top:8px">${S.ideas.filter(t => !S.filters.some(f => f.text === t && f.sites.includes(S.site))).map(t => `<button class="chip" data-a="idea" data-v="${esc(t)}">${esc(t)}</button>`).join('')}</div>`}</section>`
+      + (S.known ? '' : note('warn', 'triangle-alert', 'This site may show private things', 'Heliarc can’t tell here. When you try a filter, the text of the items in the list goes to Jev. Don’t use it on your mail or work tools.')) + lists()
+    foot = `<span class="sp dimt">You see the result first</span>${editing ? btn('stopEdit', 'Cancel') : ''}<button class="ds-btn primary" data-a="try" id="go" ${text.trim() ? '' : 'disabled'}>Try it on this page</button>`
+  } else if (now === 'trying') {
+    body = `<section><h5>What don’t you want to see?</h5><textarea class="ds-field" disabled>${esc(d.text)}</textarea></section>` + note('', 'spin', d.hide ? `Looking at the ${S.word}s` : 'Working out what to look for', 'Nothing is hidden yet.'); foot = `<span class="sp"></span>${btn('cancel', 'Cancel')}`
+  } else {
+    sub = 'A preview. Nothing is hidden until you turn it on.'; const fixed = d.fixed
+    body = (S.error ? note('bad', 'wifi-off', esc(S.error), `Some ${S.word}s were not judged. Heliarc asks again in a moment.`) : '') + `<section><p class="dimt">“${esc(d.text)}”</p>${d.marks ? `<div class="num" role="status">${d.marks} of ${d.judged} ${S.word}s would go${d.busy ? '<i class="spin"></i>' : ''}</div><p class="dimt">They are marked on the page. If one is wrong, press “Keep this one”. Point at any other to hide it too. The filter learns from both.</p>` : ''}</section>
+      ${d.marks ? '' : note('', d.busy ? 'spin' : 'eye', d.judged ? 'Nothing matches so far' : `No ${S.word} near the screen yet`, d.judged ? `Scroll to look at more ${S.word}s, or try other words. The filter may still be right: it also watches what comes next.` : `Scroll down to the ${S.word}s: each one is looked at as you reach it.`, btn('reword', 'Change the words', 'sm'))}
+      <section><h5>How strict</h5><div class="seg">${Object.entries(LEVELS).map(([k, l]) => `<button data-a="level" data-v="${k}" aria-pressed="${k === d.level}">${l}</button>`).join('')}</div></section>
+      <label class="opt"><div>Look at pictures too<small>${d.pics ? `Pictures are sent to Jev with the text, and three moments of each GIF. A video is judged on its cover.${S.site === 'instagram.com' ? ' Posts from private accounts are never sent, so they always stay.' : ''}` : 'Only the text is read. Less is sent, but it misses what is only in the picture.'}</small></div><input type="checkbox" class="ds-switch" data-a="pics" ${d.pics ? 'checked' : ''}></label>
+      <section><h5>Use it on</h5><div class="chips">${[S.site, ...Object.keys(S.names).filter(k => k !== S.site)].map(k => `<button class="chip" data-a="where" data-v="${esc(k)}" aria-pressed="${d.sites.includes(k)}" ${k === S.site ? 'disabled title="The site you are on"' : ''}>${icon(d.sites.includes(k) ? 'check' : 'plus', 12)}${esc(S.names[k] || k)}</button>`).join('')}</div></section>
+      ${fixed || d.left ? `<p class="dimt" role="status">${[fixed ? pl(fixed, 'correction') + ' from you, kept with this filter.' : '', d.left ? `${pl(d.left, S.word)} not sent: private, or not sure to be public.` : ''].filter(Boolean).join(' ')}</p>` : ''}
+      <details><summary>What Jev looks for</summary><p>Hide: ${esc(d.hide)}</p><p>Keep: ${esc(d.keep)}</p>${d.plain && !S.hasClaude ? '<p>With a Claude key in Settings, Heliarc writes this more precisely.</p>' : ''}</details>`
+    foot = `${btn('reword', 'Back')}<span class="sp"></span>${btn('save', d.id ? 'Save changes' : 'Turn on', 'primary')}`
+  }
+  const html = `<div class="mh"><div class="top">${icon('list-filter', 17)}<b>${title}</b><button data-a="close" aria-label="Close" title="Close">${icon('x', 16)}</button></div><p>${sub}</p></div><div class="mb ${now === view ? '' : 'in'}">${body}</div>${foot ? `<div class="mf">${foot}</div>` : ''}`
+  if (html === was) return; was = html // the page reports often: nothing is redrawn under the mouse when nothing changed
+  const a = document.activeElement, keep = a?.id || (a?.dataset?.a && `[data-a="${a.dataset.a}"]${a.dataset.v ? `[data-v="${CSS.escape(a.dataset.v)}"]` : ''}`), caret = a?.selectionStart, top = now === view ? $('.mb')?.scrollTop : 0, openD = $('details')?.open
+  $('#fp').innerHTML = html; $('.mb').scrollTop = top || 0; if (openD && $('details')) $('details').open = true
+  const back = keep && (a.id ? $('#' + a.id) : $(keep)); if (back) { back.focus(); if (caret != null && back.setSelectionRange) back.setSelectionRange(caret, caret) } else if (now !== view && now === 'list') $('#txt')?.focus()
+  view = now
+}
+const go = () => { if (text.trim()) { keyOk = false; api.call('filterTry', { id: editing, text }) } }, find = id => S.filters.find(f => f.id === id)
+const ACT = {
+  close: () => api.call('filterOpen', false), idea: v => { text = v; go() }, try: go, cancel: () => api.call('filterCancel'), undo: () => api.call('filterUndo'), settings: () => api.call('openPanel', 'settings'),
+  reword: () => { text = S.draft.text; editing = S.draft.id || null; api.call('filterCancel') }, stopEdit: () => { editing = null; text = ''; render() },
+  save: () => { text = ''; editing = null; api.call('filterSave') }, level: v => api.call('filterPatch', { level: v }), pics: () => api.call('filterPatch', { pics: !S.draft.pics }), where: v => api.call('filterPatch', { sites: S.draft.sites.includes(v) ? S.draft.sites.filter(x => x !== v) : [...S.draft.sites, v] }),
+  toggle: v => api.call('filterToggle', v), del: v => api.call('filterDelete', v), edit: v => { editing = v; text = find(v).text; render(); $('#txt')?.focus() }, seen: v => { seen = seen === v ? null : v; render() }, back: v => api.call('filterShow', ...v.split('|')),
+  key: async () => {
+    if (!jkey.trim()) { keyErr = 'Paste your key first.'; return render() }
+    keyErr = ''; keyBusy = true; render(); const r = await Promise.race([api.call('jevSetKey', jkey), new Promise(f => setTimeout(() => f({ error: 'Jev didn’t answer. Try again.' }), 25000))]).catch(() => ({ error: 'Couldn’t check the key. Try again.' }))
+    keyBusy = false; if (r?.error) keyErr = esc(r.error); else { jkey = ''; keyOk = true } render()
+  },
+}
+addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b && !b.disabled) ACT[b.dataset.a](b.dataset.v) })
+addEventListener('input', e => { if (e.target.id === 'txt') { text = e.target.value; $('#go').disabled = !text.trim() } else if (e.target.id === 'jkey') jkey = e.target.value })
+addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && e.target.id === 'txt') { e.preventDefault(); go() } else if (e.key === 'Enter' && e.target.id === 'jkey') ACT.key(); else if (e.key === 'Escape') ACT.close() })
+api.on('filters', s => { S = s; render() }); api.call('filterReady')
+</script>

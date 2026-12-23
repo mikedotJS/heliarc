@@ -17,7 +17,7 @@ const autoupdate = require('./lib/autoupdate')
 const mcpLib = require('./lib/mcp')
 const assistant = require('./lib/assistant')
 const git = require('./lib/git')
-const bait = require('./lib/bait')
+const filters = require('./lib/filters')
 new (require('worker_threads').Worker)("require('worker_threads').parentPort.postMessage(require('tls').getCACertificates('system'))", { eval: true }).on('message', system => { const tls = require('tls'); tls.setDefaultCACertificates([...tls.getCACertificates('default'), ...system]) }).on('error', e => console.warn('system certificates:', e.message)).unref() // Node's own fetch (GitLab, GitHub, filter lists) also trusts what the system trusts: a company's private authority. Read off the main thread: macOS checks each certificate, and one whose authority can't be reached held the launch for 10 s
 const { Client: McpClient } = require('@modelcontextprotocol/sdk/client/index.js')
 const { InMemoryTransport } = require('@modelcontextprotocol/sdk/inMemory.js')
@@ -50,13 +50,13 @@ const PRIVATE = SPACES.findIndex(s => s.private)
 for (const s of SPACES) s.own = s.partition // the space's own profile, kept on disk while it shares Home's
 const shareSpace = (sp, shared) => { sp.shared = !!shared && sp !== SPACES[0] && !sp.private; sp.partition = sp.shared ? SPACES[0].own : sp.own }
 const ZOOMS = [.25, .33, .5, .67, .75, .8, .9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5]
-const DEFAULTS = { archiveHours: 12, routes: [], blockedSites: [], blockSchedules: {}, blockPauses: {}, shortcuts: {}, autoPip: true, skipSponsors: true, littleExternal: true, pwNever: [], adblockOff: [], cookiesOk: [], fingerprintOff: [], webrtcOff: [], sitePerms: {}, spaces: {}, sidebarSide: 'left', autoUpdateCheck: true, clearOnQuit: false, adblockList: 'adsTrackers', antiAdblock: true, extPrivacy: {}, searchEngine: 'brave', bangs: [], blockThirdPartyCookies: true, httpsOnly: true, webrtcProtect: true, fingerprint: true, mcp: false, assistant: false, baitYoutube: false, baitReddit: false, baitX: false, homeWidgets: [{ id: 'focus' }, { id: 'protection' }, { id: 'downloads', wide: true }] }
+const DEFAULTS = { archiveHours: 12, routes: [], blockedSites: [], blockSchedules: {}, blockPauses: {}, shortcuts: {}, autoPip: true, skipSponsors: true, littleExternal: true, pwNever: [], adblockOff: [], cookiesOk: [], fingerprintOff: [], webrtcOff: [], sitePerms: {}, spaces: {}, sidebarSide: 'left', autoUpdateCheck: true, clearOnQuit: false, adblockList: 'adsTrackers', antiAdblock: true, extPrivacy: {}, searchEngine: 'brave', bangs: [], blockThirdPartyCookies: true, httpsOnly: true, webrtcProtect: true, fingerprint: true, mcp: false, assistant: false, filters: [], homeWidgets: [{ id: 'focus' }, { id: 'protection' }, { id: 'downloads', wide: true }] }
 // Picture-in-picture for the biggest playing, unmuted video (needs a user gesture, which executeJavaScript can claim)
 const PIP_ON = `(async () => { const v = [...document.querySelectorAll('video')].filter(v => !v.paused && !v.ended && !v.muted && v.readyState > 2 && v.videoWidth && !v.disablePictureInPicture).sort((a, b) => b.videoWidth * b.videoHeight - a.videoWidth * a.videoHeight)[0]; if (!v || document.pictureInPictureElement) return false; await v.requestPictureInPicture(); return true })()`
 const PIP_OFF = `document.pictureInPictureElement && document.exitPictureInPicture()`
 const MEDIA_TOGGLE = `(() => { const m = [...document.querySelectorAll('video,audio')]; const on = m.filter(x => !x.paused); if (on.length) { on.forEach(x => x.pause()); return false } (m.find(x => x.currentTime > 0) || m[0])?.play(); return true })()`
 
-let win, ui, cmd, panel, find, peekUi, edge, little, askUi, missionUi
+let win, ui, cmd, panel, find, peekUi, edge, little, askUi, missionUi, filterUi
 let tabs = [], folders = [], archive = [], history = [], downloads = [], vault = [], profile = {}, settings = structuredClone(DEFAULTS)
 let closed = [], undoFolder = null // closed: the last closed tabs, for Mod+Shift+T; undoFolder: the folder just deleted, for a few seconds
 let active = null, space = 0, nextId = 1, blocked = 0, blockerState = 'loading', copied = false // copied: the address pill says "Link copied" for a moment after Mod+Shift+C
@@ -83,11 +83,12 @@ const snapshot = () => ({
 })
 const push = () => {
   if (!ui) return
+  filterSync()
   const listed = id => { const t = byId(id); return !!t && (!SPACES[t.space].private || space === PRIVATE) } // what the UI is sent must exist in the tab list it receives
   const c = listed(active) ? cur() : null, nav = c?.view?.webContents?.navigationHistory
   const s = {
     active: listed(active) ? active : null, space, spaces: SPACES, copied, undoFolder: undoFolder?.f.name ?? null, update, updater, version: app.getVersion(), blocked, blockerState, adHost: privacy.host(c?.url || ''), blocksOn: privacy.activeBlocks(settings), blocksLocked: settings.blockedSites.filter(blockLocked), siteOff: Object.values(SITE_OFF).filter(f => settings[f].includes(privacy.host(c?.url || ''))).length, canBack: nav?.canGoBack() ?? false, canFwd: nav?.canGoForward() ?? false,
-    askReady: !!assistantCfgRaw().key, git: gitPublic(), missions: missions?.summary() ?? [], missionOpen: missionShown(),
+    askReady: !!assistantCfgRaw().key, git: gitPublic(), missions: missions?.summary() ?? [], missionOpen: missionShown(), filt: filterBadge(),
     sidebar, split: split?.every(listed) ? split : null, folders, archive: archive.slice(0, 200), downloads: downloads.filter(d => !d.private || space === PRIVATE).slice(0, 50), settings, engines: Object.fromEntries(Object.entries(bangs.ENGINES).map(([k, v]) => [k, v[0]])), permLabels: { camera: 'Camera', microphone: 'Microphone', geolocation: 'Location', notifications: 'Notifications', 'clipboard-read': 'Clipboard', midi: 'MIDI devices', midiSysex: 'MIDI devices (system exclusive)', fileSystem: 'Files', assistantScript: 'Assistant scripts' }, lists: Object.fromEntries(Object.entries(LISTS).map(([k, v]) => [k, v[0]])), keys: keys.resolve(settings.shortcuts),
     labels: Object.fromEntries(Object.entries(keys.ACTIONS).map(([a, [l]]) => [a, l])), canSavePw: safeStorage.isEncryptionAvailable(),
     media: listed(mediaTab) ? { id: mediaTab, playing: !!byId(mediaTab).playing } : null,
@@ -103,7 +104,7 @@ const onRight = () => settings.sidebarSide === 'right'
 function content() {
   const { width, height } = win.getContentBounds(); if (HEADLESS) return { x: 0, y: 0, w: width, h: height, width, height } // no sidebar to make room for: the page is the whole window
   const side = sidebar ? SIDEBAR : GAP, y = onRight() && process.platform === 'darwin' ? TITLEBAR : GAP
-  return { x: onRight() ? GAP : side, y, w: width - side - GAP - (missionShown() ? MISSION + GAP : 0), h: height - y - GAP, width, height } // the mission panel takes its room from the page
+  return { x: onRight() ? GAP : side, y, w: width - side - GAP - (missionShown() || filterShown() ? MISSION + GAP : 0), h: height - y - GAP, width, height } // the mission or filter panel takes its room from the page
 }
 function layout() {
   const c = content(), full = { x: 0, y: 0, width: c.width, height: c.height }
@@ -119,12 +120,12 @@ function layout() {
   })
   if (hungTab && !tabs.includes(hungTab)) hungTab = null
   if (hungUi) { const on = !!hungTab && isShown(hungTab.id); on && hungUi.setBounds(hungTab.view.getBounds()); hungUi.setVisible(on) }
-  if (missionUi) { missionUi.setVisible(missionShown()); missionShown() && missionUi.setBounds({ x: c.x + c.w + GAP, y: c.y, width: MISSION, height: c.h }) }
+  for (const [v, on] of [[missionUi, missionShown()], [filterUi, filterShown()]]) if (v) { v.setVisible(on); on && v.setBounds({ x: c.x + c.w + GAP, y: c.y, width: MISSION, height: c.h }) }
   if (askUi) { const w = Math.min(560, c.w - 40); askUi.setBounds({ x: c.x + Math.round((c.w - w) / 2), y: Math.max(c.y, c.y + c.h - askH - 18), width: w, height: askH }) }
   if (peek) { const r = peekRect(); peek.view.setBounds({ x: r.x, y: r.y + PEEKBAR, width: r.w, height: r.h - PEEKBAR }) }
 }
 function stack() { // z-order: sidebar < pages < peek < floating sidebar < edge < find < panel < command bar
-  const order = [!floating && ui, ...tabs.map(t => t.view), hungUi, missionUi, peekUi, peek?.view, floating && ui, edge, find, askUi, panel, cmd]
+  const order = [!floating && ui, ...tabs.map(t => t.view), hungUi, missionUi, filterUi, peekUi, peek?.view, floating && ui, edge, find, askUi, panel, cmd]
   order.forEach(v => v && win.contentView.addChildView(v))
 }
 const refresh = () => { tabs.forEach(t => t.view?.setVisible(isShown(t.id))); layout(); push() }
@@ -1036,7 +1037,7 @@ let askRun = null, askH = 150 // askRun: { q, steps, status: 'run' | 'confirm' |
 let assistantData = null // what is saved: { key (encrypted), model }, read once
 const assistantSave = patch => { assistantData = { ...assistantCfgRaw(), ...patch }; store.save('assistant', assistantData) }
 const assistantCfgRaw = () => assistantData ??= store.load('assistant', {})
-let jevData = null // the Jev key of the experimental clickbait filter: { key (encrypted) }, read once
+let jevData = null // the Jev key of the filters: { key (encrypted) }, read once
 const jevCfg = () => jevData ??= store.load('jev', {}), jevSave = v => store.save('jev', jevData = v)
 const assistantCfg = () => { const c = assistantCfgRaw(); let key = null; try { key = c.key ? safeStorage.decryptString(Buffer.from(c.key, 'base64')) : null } catch {} return { key, model: assistant.MODELS[c.model] ? c.model : 'haiku' } }
 // ---- code hosts: GitHub and GitLab (lib/git.js). A token is kept encrypted by the system, like the passwords; the screens only get who is connected and how the last read went. ----
@@ -1115,7 +1116,7 @@ const askClose = () => { if (askRun?.status === 'run' || askRun?.status === 'con
 // Same browser tools as "Ask Heliarc", in-process; "always accept" answers the clicks itself, except paying, ordering or deleting an account.
 let missions = null, missionOpen = false, missionSel = null
 const missionShown = () => missionOpen && !!missionUi && !fsTab
-const showMission = id => { missionSel = id ?? null; missionOpen = true; refresh(); missionSend(); missionUi.webContents.focus() }
+const showMission = id => { missionSel = id ?? null; missionOpen = true; filterOpen = false; refresh(); missionSend(); missionUi.webContents.focus() }
 const missionSend = () => { if (missionUi && !missionUi.webContents.isDestroyed()) missionUi.webContents.send('missions', { list: missions.list(), sel: missionSel }) }
 function missionsInit() {
   missions = require('./lib/mission').create({
@@ -1132,7 +1133,84 @@ function missionsInit() {
 function missionNew(goal) { // from the command bar: the launch form opens with what was typed, and Claude writes how it will know it's done
   goal = String(goal || '').trim(); if (!goal) return
   if (!settings.assistant || !assistantCfg().key) return openPanel('settings')
-  closeCmd(); missionSel = missions.draft(goal).id; missionOpen = true; refresh(); missionSend(); missionUi.webContents.focus()
+  closeCmd(); missionSel = missions.draft(goal).id; missionOpen = true; filterOpen = false; refresh(); missionSend(); missionUi.webContents.focus()
+}
+
+// Filters: what the user doesn't want to see, in their own words (lib/filters.js judges, tabpreload.js hides, ui/filters.html is the panel, right of the page).
+// A filter: { id, text, hide, keep (its definition), sites, level, pics, on, ex: { post id: { text, hide } } (the user's corrections) }. The one being tried is filterTry: nothing is hidden until it is saved.
+let filterOpen = false, filterTry = null, filterUndo = null, filterErr = null, filterAt = '' // filterTry: { tab, site, f, busy, seen }
+const filterShown = () => filterOpen && !!filterUi && !fsTab
+const filterSite = url => /^https?:/.test(url || '') ? filters.siteOf(hostOf(url)) : ''
+const filterKey = () => decrypt(jevCfg().key || '')
+const filterRules = (site, skip) => settings.filters.filter(f => f.on && f.id !== skip && f.sites.includes(site))
+const filterState = (t, url = t?.url) => { // what the page of this tab must do
+  const site = !t || SPACES[t.space]?.private ? '' : filterSite(url), draft = filterTry?.tab === t?.id && filterTry?.site === site && !filterTry.busy ? filterTry.f : null, rules = site && jevCfg().key ? filterRules(site, draft?.id) : []
+  return { v: t?.fv || 0, watch: !!rules.length, look: !!site && filterShown() && t === cur(), preview: !!site && !!draft, pics: [...rules, draft].some(f => f?.pics) }
+}
+const filterTell = t => { if (t?.view && !t.view.webContents.isDestroyed()) { t.fv = (t.fv || 0) + 1; t.view.webContents.send('filter:update', filterState(t)) } }
+const filterBadge = () => { const t = cur(), site = t && !SPACES[t.space].private ? filterSite(t.url) : ''; return site ? { open: filterShown(), n: t.filt?.hits.length || 0, word: filterWord(site) } : null }
+const filterWord = site => ({ 'youtube.com': 'video', 'instagram.com': 'post', 'x.com': 'post', 'reddit.com': 'post' }[site] || 'item')
+function filterSync() { // called on every push: another tab or another site ends the preview, and the page in front learns that the panel looks at it
+  const t = cur(), at = filterShown() && t ? t.id + '|' + filterSite(t.url) : ''
+  if (filterTry && (filterTry.tab !== t?.id || filterTry.site !== filterSite(t.url))) { const old = byId(filterTry.tab); filterTry = null; filterTell(old) }
+  if (at !== filterAt) { const old = byId(+filterAt.split('|')[0]); filterAt = at; filterErr = null; if (old && old !== t) filterTell(old); filterTell(t) }
+  filterSend()
+}
+function filterSend() {
+  if (!filterUi || filterUi.webContents.isDestroyed() || !filterShown()) return
+  const t = cur(), priv = !!t && SPACES[t.space].private, site = t && !priv ? filterSite(t.url) : '', r = t?.filt, p = filterTry
+  filterUi.webContents.send('filters', { site, name: filters.SITES[site] || site, word: filterWord(site), known: site in filters.SITES, priv, n: r?.n ?? null, ideas: filters.ideas(site), names: filters.SITES,
+    hasKey: !!jevCfg().key, canEncrypt: safeStorage.isEncryptionAvailable(), hasClaude: !!assistantCfgRaw().key, error: filterErr || (r?.failed && filters.status()) || null, undo: filterUndo?.what || null,
+    filters: settings.filters.map(f => ({ id: f.id, text: f.text, sites: f.sites, on: f.on, hits: f.on && f.sites.includes(site) ? (r?.hits || []).filter(x => x.by.includes(f.id)).map(x => ({ h: x.h, text: x.text })) : [] })),
+    draft: p && { id: p.f.id, text: p.f.text, level: p.f.level, pics: p.f.pics, sites: p.f.sites, hide: p.f.hide, keep: p.f.keep, plain: !!p.f.plain, fixed: Object.keys(p.f.ex).length, ready: !!p.seen, busy: p.busy || !p.seen || !!r?.pending, marks: r?.marks || 0, judged: r?.judged || 0, left: r?.priv || 0 } })
+}
+const filterSave = list => { settings.filters = list; tabs.forEach(filterTell); push() } // every open page follows
+const filterKeepOld = what => { filterUndo = { what, list: structuredClone(settings.filters) } }
+async function filterStart({ id, text }) { // "Try it on this page": the definition first, then the page marks what would go
+  const t = cur(), site = t && filterSite(t.url), old = settings.filters.find(f => f.id === id); text = filters.clip(text, 300); if (!text || !site || SPACES[t.space].private || !jevCfg().key) return
+  filterErr = null; filterUndo = null; filters.retry()
+  const same = old && old.text === text, f = { level: 'balanced', pics: site === 'instagram.com', sites: [site], ex: {}, ...(old && structuredClone(old)), id: old?.id, text }, mine = filterTry = { tab: t.id, site, f, busy: !same, seen: false }
+  if (!f.sites.includes(site)) f.sites.push(site)
+  if (!same) { filterSend(); const d = await filters.define(text, assistantCfg().key); if (filterTry !== mine) return; delete f.plain; Object.assign(f, d); mine.busy = false }
+  if (t.filt) t.filt.pending = true; filterTell(t); filterSend()
+  setTimeout(() => { if (filterTry === mine && !mine.seen) filterFail(filters.status() || 'This page took too long') }, 25000)
+}
+const filterFail = why => { const t = byId(filterTry?.tab); filterTry = null; filterErr = why; filterTell(t); filterSend() }
+const filterEnd = () => { const t = byId(filterTry?.tab); filterTry = null; filterTell(t); filterSend() }
+function filterKeep() { // "Turn on"
+  if (!filterTry || filterTry.busy) return
+  const { f } = filterTry, n = cur()?.filt?.marks || 0, old = settings.filters; filterTry = null; filterKeepOld({ kind: 'on', n }); filterSave([{ ...f, id: f.id || require('crypto').randomUUID().slice(0, 8), on: true }, ...old.filter(x => x.id !== f.id)])
+}
+function filterFix(h) { // the button on a post of the preview: keep it, hide it too, or take the correction back. The filter learns from it: its definition gets the post as an example
+  const t = byId(filterTry?.tab), p = t?.filt?.posts?.get(h); if (!p || !filterTry) return
+  const ex = filterTry.f.ex; if (ex[h]) delete ex[h]; else { ex[h] = { text: p.text, hide: !p.mark }; for (const k of Object.keys(ex).slice(0, -60)) delete ex[k] }
+  filterTell(t); filterSend()
+}
+async function filterJudge(wc, posts) { // null: no filter here, the page stops asking. Never for the Private space, which keeps nothing
+  const t = pageOf(wc), site = filterSite(wc.getURL()), key = filterKey(); if (!t || !site || !key || SPACES[t.space]?.private || !Array.isArray(posts)) return null
+  const draft = filterTry?.tab === t.id && filterTry.site === site && !filterTry.busy ? filterTry.f : null, rules = filterRules(site, draft?.id); if (!rules.length && !draft) return null
+  return Promise.all(posts.slice(0, 40).map(async x => {
+    const text = filters.clip(x?.text, 300), url = typeof x?.pic === 'string' ? x.pic.slice(0, 4000) : '', h = filters.hash(text + '|' + url.split('?')[0]), needed = f => !f.ex?.[h]
+    const open = ![...rules, draft].some(f => f && needed(f)) || (!x?.secret && (site !== 'instagram.com' || /^\/explore\//.test(new URL(wc.getURL()).pathname) || await filters.isPublic({ code: String(x?.code || ''), who: String(x?.who || '') })))
+    if (!open) return { h, priv: true } // a private account's post is never sent, so it stays
+    const clip = typeof x?.gif === 'string' ? x.gif.slice(0, 4000) : '', post = { id: h, text, hasPic: !!(url || clip), moves: !!clip || /\.gif$/i.test(url.split('?')[0]), picture: async () => (clip && await filterPic(clip, wc)) || (url ? filterPic(url, wc) : null) }, test = async f => f.ex?.[h] ? +f.ex[h].hide : filters.score(key, f, post).then(s => s === null ? null : +(s >= filters.LEVELS[f.level]))
+    const [by, mark] = await Promise.all([Promise.all(rules.map(async f => [f.id, await test(f)])), draft ? test(draft) : 0]), out = { h, hide: by.some(([, s]) => s), by: by.filter(([, s]) => s).map(([id]) => id), mark: !!mark, fixed: !!draft?.ex[h], wait: mark === null || by.some(([, s]) => s === null) }
+    if (t.filt) { const m = t.filt.posts ??= new Map(); if (m.size > 2000) m.clear(); m.set(h, { text, mark: out.mark }) }
+    return out
+  }))
+}
+const filterPics = new Map() // picture address -> promise of its small JPEGs (base64): one, or three moments of a GIF; or null. The last hundred, for the next filter or correction
+function filterPic(url, wc) {
+  const id = url.split('?')[0] + (/[?&]format=mp4\b/.test(url) ? '#clip' : ''); if (filterPics.has(id)) return filterPics.get(id)
+  const get = async () => {
+    const u = new URL(url), page = new URL(wc.getURL()); if (u.origin !== page.origin && (u.protocol !== 'https:' || !/\.[a-z]{2,}$/i.test(u.hostname) || /\.(local|internal|lan|home)$/i.test(u.hostname))) return null // a page must not make Heliarc read a device of the local network
+    const r = await wc.session.fetch(url, { credentials: 'omit', redirect: 'error', headers: { Accept: 'image/jpeg,image/png,image/*,video/mp4' }, signal: AbortSignal.timeout(8000) }); const type = (r.headers.get('content-type') || '').split(';')[0].trim(), gif = type === 'image/gif'; if (!r.ok || !/^(image\/[\w.+-]+|video\/mp4)$/.test(type) || (!gif && +r.headers.get('content-length') > 8e6)) return null
+    const parts = []; let size = 0; for await (const p of r.body) { parts.push(p); size += p.length; if (size > 8e6) { if (!gif) return null; break } } // a long GIF: its first 8 MB hold enough moments
+    const b = Buffer.concat(parts); if (!b.length) return null
+    return Promise.race([filterUi.webContents.executeJavaScript(`toJpegs("${b.toString('base64')}", "${type}")`), new Promise(res => setTimeout(() => res(null), 10000))]) // decoded and shrunk in the panel's own page: any format the browser knows
+  }
+  const p = get().catch(() => null); filterPics.set(id, p); p.then(x => { if (!x) filterPics.delete(id) }); if (filterPics.size > 100) filterPics.delete(filterPics.keys().next().value)
+  return p
 }
 
 let ready
@@ -1163,6 +1241,9 @@ app.whenReady().then(async () => {
   const saved = store.load('session', {})
   settings = { ...structuredClone(DEFAULTS), ...saved.settings, ...(!saved.settings && { spaces: { 1: { shared: true }, 2: { shared: true } } }) } // a new install: Work and Fun share Home's profile, as in Arc; an existing one keeps its profiles until the user shares them
   if (HEADLESS) Object.assign(settings, { mcp: true, autoPip: false, autoUpdateCheck: false, clearOnQuit: false }) // driven by an assistant: nothing pops up, nothing updates itself
+  const bait = { 'youtube.com': settings.baitYoutube, 'reddit.com': settings.baitReddit, 'x.com': settings.baitX } // the clickbait filter of 0.5.12 becomes an ordinary filter
+  if (Object.values(bait).some(Boolean)) { settings.filters = [{ id: 'bait', text: 'Clickbait and ragebait', ...await filters.define('Clickbait and ragebait'), sites: Object.keys(bait).filter(s => bait[s]), level: 'balanced', pics: false, on: true, ex: {} }, ...settings.filters]; store.save('bait', {}) }
+  for (const k of ['baitYoutube', 'baitReddit', 'baitX']) delete settings[k]
   for (const [i, o] of Object.entries(settings.spaces)) if (SPACES[i] && !SPACES[i].private) { Object.assign(SPACES[i], o); shareSpace(SPACES[i], o.shared) } history = store.load('history', []); vault = store.load('vault', []); profile = store.load('profile', {})
   downloads = store.load('downloads', []).map(d => d.state === 'progressing' || d.state === 'paused' ? { ...d, state: 'interrupted' } : d)
   win = new BaseWindow({ width: 1280, height: HEADLESS ? 800 : 820, show: !HEADLESS, title: 'Heliarc', icon: ICON, backgroundColor: '#2a2a33', ...(HEADLESS ? HIDDEN : process.platform === 'darwin' && { titleBarStyle: 'hidden', trafficLightPosition: { x: 16, y: 16 } }) })
@@ -1180,7 +1261,7 @@ app.whenReady().then(async () => {
   ElectronChromeExtensions.handleCRXProtocol(session.defaultSession) // extension icons in <browser-action-list>
   ui = new WebContentsView({ webPreferences: { ...prefs, sandbox: false } }); lockScreen(ui.webContents) // not sandboxed: its preload loads the extension toolbar element
   win.contentView.addChildView(ui); ui.webContents.loadFile('ui/arc.html'); const uaReady = readUaMeta(ui.webContents); ui.webContents.on('before-input-event', shortcut)
-  peekUi = overlay('peek.html'); edge = overlay('edge.html'); find = overlay('find.html'); panel = overlay('panel.html'); cmd = overlay('cmdbar.html'); hungUi = overlay('hung.html'); askUi = overlay('ask.html'); missionUi = overlay('mission.html'); missionsInit()
+  peekUi = overlay('peek.html'); edge = overlay('edge.html'); find = overlay('find.html'); panel = overlay('panel.html'); cmd = overlay('cmdbar.html'); hungUi = overlay('hung.html'); askUi = overlay('ask.html'); missionUi = overlay('mission.html'); filterUi = overlay('filters.html'); missionsInit()
   // the sidebar of the previous session shows at once; the page of the active tab loads once extensions and the ad blocker are ready (below)
   nextId = Math.max(1, ...(saved.tabs || []).map(t => t.id + 1), ...(saved.folders || []).map(f => f.id + 1), ...downloads.map(d => d.id + 1), ...vault.map(v => v.id + 1))
   folders = saved.folders || []; archive = saved.archive || []; sidebar = saved.sidebar !== false; space = SPACES[saved.space] ? saved.space : 0
@@ -1257,7 +1338,7 @@ app.whenReady().then(async () => {
     if (k === 'adblockList') { if (Object.hasOwn(LISTS, v)) { settings[k] = v; loadBlocker() } return } // loadBlocker pushes by itself
     if (k === 'antiAdblock') { settings.antiAdblock = !!v; loadBlocker(); return } // loadBlocker pushes by itself
     if (k === 'mcp') { settings.mcp = !!v; mcpSync(); return }
-    const plain = ['assistant', 'archiveHours', 'autoPip', 'skipSponsors', 'littleExternal', 'blockThirdPartyCookies', 'httpsOnly', 'webrtcProtect', 'fingerprint', 'clearOnQuit', 'autoUpdateCheck', 'baitYoutube', 'baitReddit', 'baitX'].includes(k)
+    const plain = ['assistant', 'archiveHours', 'autoPip', 'skipSponsors', 'littleExternal', 'blockThirdPartyCookies', 'httpsOnly', 'webrtcProtect', 'fingerprint', 'clearOnQuit', 'autoUpdateCheck'].includes(k)
     if (!plain && !(k === 'searchEngine' && Object.hasOwn(bangs.ENGINES, v)) && !(k === 'sidebarSide' && (v === 'left' || v === 'right'))) return
     settings[k] = v
     if (k === 'sidebarSide') layout()
@@ -1344,14 +1425,21 @@ app.whenReady().then(async () => {
     const r = await assistant.checkKey(key); if (r.error) return r
     assistantSave({ key: safeStorage.encryptString(key).toString('base64') }); push(); return { ok: true }
   })
-  // experimental: clickbait and ragebait titles hidden, judged by Jev with the user's own key (lib/bait.js), kept encrypted like the Claude key
-  h('baitInfo', () => ({ hasKey: !!jevCfg().key, canEncrypt: safeStorage.isEncryptionAvailable(), error: bait.status() }))
-  h('baitRemoveKey', () => { jevSave({}); push() })
-  h('baitSetKey', async key => {
+  // filters: the panel right of the page, and the Jev key, kept encrypted like the Claude key
+  h('filterOpen', on => { filterOpen = on ?? !filterOpen; if (filterOpen) missionOpen = false; else { filterUndo = filterErr = null; if (filterTry) filterEnd() } refresh(); (filterOpen ? filterUi : cur()?.view)?.webContents.focus() }); h('filterReady', filterSend)
+  h('filterTry', x => filterStart(x || {})); h('filterCancel', filterEnd); h('filterSave', filterKeep)
+  h('filterPatch', x => { const f = filterTry?.f; if (!f) return; if (x.level in filters.LEVELS) f.level = x.level; if (typeof x.pics === 'boolean') f.pics = x.pics; if (Array.isArray(x.sites)) { f.sites = [...new Set([filterTry.site, ...x.sites.filter(s => s in filters.SITES)])]; return filterSend() } const t = byId(filterTry.tab); filterTell(t); filterSend() })
+  h('filterToggle', id => { const f = settings.filters.find(x => x.id === id); if (f) { filterUndo = null; f.on = !f.on; filterSave(settings.filters) } })
+  h('filterDelete', id => { const f = settings.filters.find(x => x.id === id); if (f) { filterKeepOld({ kind: 'deleted', text: f.text }); filterSave(settings.filters.filter(x => x !== f)) } })
+  h('filterUndo', () => { if (filterUndo) { const { list } = filterUndo; filterUndo = null; filterSave(list) } })
+  h('filterShow', (id, post) => { const f = settings.filters.find(x => x.id === id), x = cur()?.filt?.hits.find(y => y.h === post); if (f && x) { filterUndo = null; f.ex = { ...f.ex, [post]: { text: x.text, hide: false } }; filterSave(settings.filters) } })
+  h('jevInfo', () => ({ hasKey: !!jevCfg().key, canEncrypt: safeStorage.isEncryptionAvailable(), error: filters.status() }))
+  h('jevRemoveKey', () => { jevSave({}); tabs.forEach(filterTell); push() })
+  h('jevSetKey', async key => {
     key = String(key || '').trim(); if (key.length < 16 || /\s/.test(key)) return { error: 'This doesn’t look like a Jev key.' }
     if (!safeStorage.isEncryptionAvailable()) return { error: 'This system can’t encrypt the key, so Heliarc won’t keep it.' }
-    const r = await bait.check(key); if (r.error) return r
-    jevSave({ key: safeStorage.encryptString(key).toString('base64') }); push(); return { ok: true }
+    const r = await filters.check(key); if (r.error) return r
+    jevSave({ key: safeStorage.encryptString(key).toString('base64') }); tabs.forEach(filterTell); push(); return { ok: true }
   })
   h('gitAdd', gitAdd); h('gitRefresh', () => gitRefresh(true))
   h('gitRemove', id => { gitData = gitAccounts().filter(a => a.id !== id); store.save('git', gitData); gitState.items = gitState.items.filter(i => i.account !== id); delete gitState.errors[id]; gitRefresh() })
@@ -1405,10 +1493,15 @@ app.whenReady().then(async () => {
     const prefix = require('crypto').createHash('sha256').update(id).digest('hex').slice(0, 4) // SponsorBlock only learns a code shared by many videos, not which one is watched
     try { const r = await net.fetch(`https://sponsor.ajay.app/api/skipSegments/${prefix}?categories=["sponsor","selfpromo"]`, { signal: AbortSignal.timeout(8000) }); return r.ok ? ((await r.json()).find(v => v.videoID === id)?.segments || []).map(x => x.segment) : [] } catch { return [] }
   })
-  ipcMain.handle('bait:judge', (e, site, titles) => { // null: the feature is off for this site, the page stops looking. Never for the Private space, which keeps nothing
-    const p = pageOf(e.sender), key = settings[{ youtube: 'baitYoutube', reddit: 'baitReddit', x: 'baitX' }[site]] && decrypt(jevCfg().key || '')
-    if (!key || !p || SPACES[p.space]?.private || !Array.isArray(titles)) return null
-    return bait.judge(key, titles.slice(0, 200))
+  ipcMain.handle('filter:hello', e => { const t = pageOf(e.sender); if (!t) return null; t.filt = null; return filterState(t, e.sender.getURL()) })
+  ipcMain.handle('filter:judge', (e, posts) => filterJudge(e.sender, posts))
+  ipcMain.on('filter:fix', (e, h) => { if (tabOf(e.sender)?.id === filterTry?.tab) filterFix(String(h)) })
+  ipcMain.on('filter:report', (e, r) => { // what the page found, marked and hid
+    const t = tabOf(e.sender); if (!t || !r || r.v !== (t.fv || 0)) return
+    const num = x => Math.max(0, Math.min(1e4, +x || 0)), hits = (Array.isArray(r.hits) ? r.hits : []).slice(0, 100).map(x => ({ h: String(x?.h).slice(0, 16), text: filters.clip(x?.text, 300), by: (Array.isArray(x?.by) ? x.by : []).map(String).slice(0, 50) }))
+    t.filt = { n: num(r.n), judged: num(r.judged), marks: num(r.marks), priv: num(r.priv), pending: !!r.pending, failed: !!r.failed, hits: r.pending && !hits.length ? t.filt?.hits || [] : hits, posts: t.filt?.posts }
+    if (filterTry?.tab === t.id && !filterTry.busy && !r.pending) { if (r.failed && !filterTry.seen) return filterFail(filters.status() || 'Couldn’t reach Jev'); filterTry.seen = true }
+    if (t === cur()) pushSoon(), filterSend()
   })
   ipcMain.handle('profile:get', e => pageOf(e.sender) && !settings.extPrivacy.autofillAddressEnabled ? profile : null)
 
@@ -1428,7 +1521,7 @@ app.whenReady().then(async () => {
       if (!f || /node_modules|\.git|dist|build|selftest|assets/.test(f)) return
       clearTimeout(timer); timer = setTimeout(() => {
         console.log('dev: changed', f)
-        if (/^ui[\\/]/.test(f)) [ui, cmd, panel, find, edge, peekUi, missionUi].forEach(v => v.webContents.reloadIgnoringCache())
+        if (/^ui[\\/]/.test(f)) [ui, cmd, panel, find, edge, peekUi, missionUi, filterUi].forEach(v => v.webContents.reloadIgnoringCache())
         else if (/^(main|preload|tabpreload)\.js$|^lib[\\/]/.test(f)) { app.relaunch(); app.exit() }
       }, 250)
     })
@@ -1448,6 +1541,7 @@ app.whenReady().then(async () => {
     S: { gitRefresh: () => gitRefresh(), expectInstall, applyBlocks, mcpHost, mcpLib, askUi: () => askUi, userClose, authCurrent: () => authCurrent, trustedCerts, setUpdater: s => { updater = s; push() }, setUpdate: u => { update = u; push() }, checkUpdate, addHistory, addBookmarks, addPasswords, extSessions, snapshot, wipe, pageMenu, place, rehome, newFolder, delFolder, restoreFolder, reopenTab, openSplit, toggleSplit, splitState: () => split, folders: () => folders, active: () => active, sweep, archive: () => archive, settings: () => settings,
       zoom, openFind, closeFind, find: () => find, findOpen: () => findOpen, openPanel, closePanel, panel: () => panel, openPeek, closePeek, peek: () => peek, peekUi: () => peekUi,
       openExternal, little: () => little, toggleSidebar, reveal, sidebar: () => sidebar, floating: () => floating, edge: () => edge, history: () => history, downloads: () => downloads,
+      filters, filterUi: () => filterUi, filterTry: () => filterTry, setJevKey: k => { jevSave({ key: k && safeStorage.encryptString(k).toString('base64') }); tabs.forEach(filterTell); push() },
       ext, crx, extCommand, SYSTEM, realUrl, hungUi: () => hungUi, hungTab: () => hungTab, spaceSessions, vault: () => vault, pending: () => pwPending, savePw, tabMenu, mediaTab: () => mediaTab, byId, push, setRoute, routeFor, toggleDevtools, keys, shortcut, store, space: () => space, content, SPACES },
   })
 })
